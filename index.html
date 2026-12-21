@@ -68,6 +68,14 @@
       background: var(--card-2); border: 1px solid var(--border);
       border-radius: 12px; padding: 12px; display: grid; gap: 6px;
     }
+    .pkg-preview {
+      display: flex; gap: 10px; align-items: center;
+      background: var(--card-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 10px;
+    }
+    .pkg-preview img {
+      width: 68px; height: 90px; object-fit: cover; border-radius: 8px; flex-shrink: 0;
+    }
     .flow-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
     @media (max-width: 640px) { .flow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .flow-step {
@@ -101,10 +109,6 @@
       width: 100%; max-width: 520px; max-height: 92vh; overflow-y: auto;
       background: var(--card); border: 1px solid var(--border);
       border-radius: 16px; padding: 16px; display: grid; gap: 12px;
-    }
-    pre {
-      margin: 0; background: #0f0c0a; padding: 10px; border-radius: 10px;
-      font-size: 11px; overflow-x: auto; color: #e7d8c9;
     }
     .pkg-note { font-size: 12px; color: #f5d0a9; }
     .invoice-sheet {
@@ -210,15 +214,39 @@
       appId: "1:782790388185:web:363f06fbdc7ed053a211c8"
     };
     const TENANT_ID = "default-tenant";
-    const STORAGE_KEY = "grillpos_spa_v3_state";
+    const STORAGE_KEY = "grillpos_spa_v4_state";
     const AUTO_LOCK_MS = 3 * 60 * 1000;
     const MAX_PIN_ATTEMPTS = 5;
     const LOCKOUT_MS = 60 * 1000;
     const VALID_ROUTES = ["rental", "return", "packages", "stock", "owner", "security"];
 
     const BARAMALAM_PACKAGES = [
-      { id: "p_baramalam_60k", name: "Paket Grill Set 60K (Baramalam)", unitId: "u1", hours: 6, price: 60000, lateRate: 15000, includes: "2 pasang sumpit, 1 kompor portable, 1 gas portable, 1 grill pan, capit & kuas", posterLabel: "60K", active: true },
-      { id: "p_baramalam_65k", name: "Paket Grill Set 65K (Baramalam)", unitId: "u1", hours: 12, price: 65000, lateRate: 15000, includes: "2 pasang sumpit, 1 kompor portable, 1 gas portable, 1 grill pan, capit & kuas", posterLabel: "65K", active: true }
+      {
+        id: "p_baramalam_60k",
+        name: "Paket Grill Set 60K (Baramalam)",
+        unitId: "u1",
+        hours: 6,
+        price: 60000,
+        lateRate: 15000,
+        includes: "2 pasang sumpit, 1 kompor portable, 1 gas portable, 1 grill pan, capit & kuas",
+        posterLabel: "60K",
+        posterUrl: "./assets/paket-60k.jpg",
+        priceLocked: false,
+        active: true
+      },
+      {
+        id: "p_baramalam_65k",
+        name: "Paket Grill Set 65K (Baramalam)",
+        unitId: "u1",
+        hours: 12,
+        price: 65000,
+        lateRate: 15000,
+        includes: "2 pasang sumpit, 1 kompor portable, 1 gas portable, 1 grill pan, capit & kuas",
+        posterLabel: "65K",
+        posterUrl: "./assets/paket-65k.jpg",
+        priceLocked: false,
+        active: true
+      }
     ];
 
     const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -238,7 +266,10 @@
         { id: "u1", barcode: "GRL-U1-001", name: "Kompor Portable + Grill Pan Set", qty: 5, rate: 20000 },
         { id: "u2", barcode: "GRL-U2-001", name: "Charcoal BBQ Set", qty: 3, rate: 15000 }
       ],
-      packages: [...BARAMALAM_PACKAGES, { id: "p1", name: "Paket Hemat 6 Jam", unitId: "u2", hours: 6, price: 75000, lateRate: 15000, includes: "1 kg arang, penjepit, kipas", active: true }],
+      packages: [
+        ...BARAMALAM_PACKAGES,
+        { id: "p1", name: "Paket Hemat 6 Jam", unitId: "u2", hours: 6, price: 75000, lateRate: 15000, includes: "1 kg arang, penjepit, kipas", priceLocked: true, active: true }
+      ],
       rentals: [], queue: [], audit: [], presence: null,
       readOnlyOwner: false, role: "kasir", pinHash: null, failedAttempts: 0, lockUntil: 0, lastActivity: Date.now()
     };
@@ -278,17 +309,29 @@
 
     function mergeBaramalamPackages() {
       for (const pkg of BARAMALAM_PACKAGES) {
-        if (!state.packages.some(p => p.id === pkg.id)) state.packages.unshift({ ...pkg });
+        const idx = state.packages.findIndex(p => p.id === pkg.id);
+        if (idx === -1) {
+          state.packages.unshift({ ...pkg });
+        } else if (!state.packages[idx].priceLocked) {
+          state.packages[idx] = {
+            ...state.packages[idx],
+            name: pkg.name,
+            hours: pkg.hours,
+            price: pkg.price,
+            lateRate: pkg.lateRate,
+            includes: pkg.includes,
+            posterLabel: pkg.posterLabel,
+            posterUrl: state.packages[idx].posterUrl || pkg.posterUrl
+          };
+        }
       }
     }
+
     function ensureUnitBarcodes() {
       state.units = state.units.map((u, i) => ({ ...u, barcode: u.barcode || `GRL-${String(u.id || i + 1).toUpperCase()}` }));
     }
     function saveLocal() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-    function scheduleSaveLocal() {
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(saveLocal, 250);
-    }
+    function scheduleSaveLocal() { clearTimeout(saveTimer); saveTimer = setTimeout(saveLocal, 250); }
 
     async function loadLocal() {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -336,7 +379,6 @@
       });
     }
 
-    // Optimistic non-blocking queue
     function enqueueCloud(colName, id, payload, op = "set") {
       state.queue.push({ colName, id, payload, op, ts: Date.now() });
       saveLocal();
@@ -445,7 +487,6 @@
         const detector = ("BarcodeDetector" in window) ? new BarcodeDetector({ formats: ["code_128", "qr_code", "ean_13", "ean_8", "code_39"] }) : null;
         returnStatusMsg = detector ? "Kamera aktif: arahkan barcode..." : "Kamera aktif (pakai input manual jika browser tidak mendukung).";
         renderSPA();
-
         const scanLoop = async () => {
           const v = document.getElementById("barcodeVideo");
           if (!v || !scannerStream) return;
@@ -507,7 +548,6 @@
       if (location.hash !== target) { if (replace) history.replaceState(null, "", target); else location.hash = target; }
       saveLocal(); renderSPA();
     }
-
     function isUserTypingInsideRoot() {
       const el = document.activeElement;
       return Boolean(el && spaRoot.contains(el) && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT"));
@@ -522,6 +562,7 @@
       const rate = Number(state.draft.rate ?? unit?.rate ?? 0);
       const est = pkg ? rate : hours * rate;
       const activeRentals = state.rentals.filter(r => r.status === "active");
+
       return `
         <section class="card">
           <div class="row" style="justify-content:space-between;"><strong>Transaksi Sewa Baru</strong><span id="queueCount" class="muted">Antrean: ${state.queue.length}</span></div>
@@ -531,7 +572,16 @@
               ${activePkgs.map(p => `<option value="${esc(p.id)}" ${p.id === state.draft.packageId ? "selected" : ""}>${esc(p.name)} — ${fmtIDR(p.price)} (${p.hours}j)</option>`).join("")}
             </select>
           </label>
-          ${pkg ? `<div class="pkg-note">Isi paket: ${esc(pkg.includes || "Tanpa tambahan")}</div>` : ""}
+          ${pkg ? `
+            <div class="pkg-preview">
+              ${pkg.posterUrl ? `<img src="${esc(pkg.posterUrl)}" alt="${esc(pkg.name)}" onerror="this.style.display='none'" />` : ""}
+              <div class="grid" style="gap:3px;">
+                <strong>${esc(pkg.name)} — ${fmtIDR(pkg.price)}</strong>
+                <div class="pkg-note">Isi: ${esc(pkg.includes || "Tanpa tambahan")}</div>
+                <div class="muted">Durasi ${pkg.hours} jam • Denda telat ${fmtIDR(pkg.lateRate)}/jam</div>
+              </div>
+            </div>
+          ` : ""}
           <div class="grid-2">
             <label>Nama Penyewa <input id="custName" type="text" value="${esc(state.draft.custName)}" placeholder="Contoh: Budi" /></label>
             <label>No. WhatsApp <input id="custPhone" type="tel" value="${esc(state.draft.custPhone)}" placeholder="081234567890" /></label>
@@ -557,7 +607,7 @@
               const { lateHours, total } = calcLateFee(r);
               return `<div class="item">
                 <div class="row" style="justify-content:space-between;"><strong>${esc(r.custName)}</strong><span class="badge">${lateHours ? `Telat ${lateHours}j` : "Aktif"}</span></div>
-                <div class="muted">${esc(r.unitName)} • ${r.hours}j • ${fmtIDR(total)}</div>
+                <div class="muted">${esc(r.unitName)}${r.packageName ? ` • ${esc(r.packageName)}` : ""} • ${r.hours}j • ${fmtIDR(total)}</div>
                 <div class="row">
                   <button class="sm" ${ro} onclick="window.__finishRental('${r.id}')">Selesai</button>
                   <button class="secondary sm" onclick="window.__openInvoice('${r.id}')">Invoice</button>
@@ -790,14 +840,14 @@
           if (editingPkgId) {
             const idx = state.packages.findIndex(p => p.id === editingPkgId);
             if (idx >= 0) {
-              const updated = { ...state.packages[idx], name, unitId, hours, price, lateRate, includes };
+              const updated = { ...state.packages[idx], name, unitId, hours, price, lateRate, includes, priceLocked: true };
               state.packages[idx] = updated;
               enqueueCloud("packages", editingPkgId, updated);
               logAudit("EDIT_PACKAGE", `${name} (${fmtIDR(price)})`);
             }
             editingPkgId = "";
           } else {
-            const pkg = { id: "p_" + Date.now(), name, unitId, hours, price, lateRate, includes, active: true };
+            const pkg = { id: "p_" + Date.now(), name, unitId, hours, price, lateRate, includes, priceLocked: true, active: true };
             state.packages.unshift(pkg);
             enqueueCloud("packages", pkg.id, pkg);
             logAudit("ADD_PACKAGE", `${name} (${fmtIDR(price)})`);
