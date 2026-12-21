@@ -406,4 +406,824 @@ service cloud.firestore {
 
     async function sha256(text) {
       const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-      return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2
+      return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    let state = {
+      business: {
+        name: "GrillPOS Rental",
+        phone: "0812-3456-7890",
+        address: "Yogyakarta",
+        footer: "Terima kasih telah menyewa! Harap kembalikan unit dalam kondisi bersih.",
+        logoDataUrl: ""
+      },
+      units: [
+        { id: "u1", name: "Portable Grill 2 Burner", qty: 5, rate: 20000 },
+        { id: "u2", name: "Charcoal BBQ Set", qty: 3, rate: 15000 }
+      ],
+      packages: [
+        { id: "p1", name: "Paket Hemat 6 Jam", unitId: "u2", hours: 6, price: 75000, lateRate: 15000, includes: "1 kg arang, penjepit, kipas", active: true },
+        { id: "p2", name: "Paket Party 12 Jam", unitId: "u1", hours: 12, price: 185000, lateRate: 20000, includes: "2 tabung gas portable, capit, sikat", active: true }
+      ],
+      rentals: [],
+      queue: [],
+      audit: [],
+      presence: null,
+      readOnlyOwner: false,
+      role: "kasir",
+      pinHash: null,
+      failedAttempts: 0,
+      lockUntil: 0,
+      lastActivity: Date.now()
+    };
+
+    const app = initializeApp(FIREBASE_CONFIG);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    enableIndexedDbPersistence(db).catch(() => {});
+
+    // DOM refs
+    const packageSelect = document.getElementById("packageSelect");
+    const selectedPkgInfo = document.getElementById("selectedPkgInfo");
+    const pricingModeHint = document.getElementById("pricingModeHint");
+    const custNameInput = document.getElementById("custName");
+    const custPhoneInput = document.getElementById("custPhone");
+    const unitSelect = document.getElementById("unitSelect");
+    const hoursInput = document.getElementById("hoursInput");
+    const rateInput = document.getElementById("rateInput");
+    const lateRateInput = document.getElementById("lateRateInput");
+    const estTotal = document.getElementById("estTotal");
+    const createRentalBtn = document.getElementById("createRentalBtn");
+    const activeRentals = document.getElementById("activeRentals");
+
+    const editPkgId = document.getElementById("editPkgId");
+    const pkgName = document.getElementById("pkgName");
+    const pkgUnitSelect = document.getElementById("pkgUnitSelect");
+    const pkgHours = document.getElementById("pkgHours");
+    const pkgPrice = document.getElementById("pkgPrice");
+    const pkgLateRate = document.getElementById("pkgLateRate");
+    const pkgIncludes = document.getElementById("pkgIncludes");
+    const savePkgBtn = document.getElementById("savePkgBtn");
+    const cancelPkgEditBtn = document.getElementById("cancelPkgEditBtn");
+    const packageList = document.getElementById("packageList");
+    const pkgCountBadge = document.getElementById("pkgCountBadge");
+
+    const logoFileInput = document.getElementById("logoFileInput");
+    const resetLogoBtn = document.getElementById("resetLogoBtn");
+    const bizName = document.getElementById("bizName");
+    const bizPhone = document.getElementById("bizPhone");
+    const bizAddress = document.getElementById("bizAddress");
+    const bizFooter = document.getElementById("bizFooter");
+    const saveBizBtn = document.getElementById("saveBizBtn");
+
+    const invoiceModal = document.getElementById("invoiceModal");
+    const invoicePreview = document.getElementById("invoicePreview");
+    const printModeSelect = document.getElementById("printModeSelect");
+    const closeInvBtn = document.getElementById("closeInvBtn");
+    const printInvBtn = document.getElementById("printInvBtn");
+    const copyInvBtn = document.getElementById("copyInvBtn");
+    const waInvLink = document.getElementById("waInvLink");
+
+    const stockList = document.getElementById("stockList");
+    const revTotal = document.getElementById("revTotal");
+    const voidCount = document.getElementById("voidCount");
+    const historyList = document.getElementById("historyList");
+    const auditList = document.getElementById("auditList");
+    const roleBadge = document.getElementById("roleBadge");
+
+    const diagBtn = document.getElementById("diagBtn");
+    const runFbTestBtn = document.getElementById("runFbTestBtn");
+
+    const cashierPresenceBadge = document.getElementById("cashierPresenceBadge");
+    const presenceDetail = document.getElementById("presenceDetail");
+    const toggleReadOnlyBtn = document.getElementById("toggleReadOnlyBtn");
+    const ownerTodayRev = document.getElementById("ownerTodayRev");
+    const ownerActiveLate = document.getElementById("ownerActiveLate");
+    const ownerUnitRatio = document.getElementById("ownerUnitRatio");
+    const ownerVoidCount = document.getElementById("ownerVoidCount");
+    const ownerFeed = document.getElementById("ownerFeed");
+
+    let currentInvoicePlainText = "";
+    let unsubs = [];
+
+    const fbDiag = {
+      authState: "signed-out",
+      uid: "-",
+      lastSnapshotAt: null,
+      lastWriteAt: null,
+      lastError: "-"
+    };
+
+    function renderFbDiag() {
+      const pill = document.getElementById("fbStatusPill");
+      const sum = document.getElementById("fbDiagSummary");
+      const meta = document.getElementById("fbDiagMeta");
+      const isHealthy = Boolean(auth.currentUser) && fbDiag.lastError === "-" && (fbDiag.lastSnapshotAt || fbDiag.lastWriteAt);
+      if (pill) {
+        pill.textContent = isHealthy ? "AKTIF & TERSAMBUNG" : (auth.currentUser ? "PERLU CEK" : "BELUM LOGIN");
+        pill.className = `badge ${isHealthy ? "ok" : "warn"}`;
+      }
+      if (diagBtn) {
+        diagBtn.textContent = isHealthy ? "FB: OK" : (auth.currentUser ? "FB: !" : "FB: OFF");
+        diagBtn.className = `sm ${isHealthy ? "" : "secondary"}`;
+      }
+      if (sum) {
+        sum.textContent = `Project: ${FIREBASE_CONFIG.projectId} • Auth: ${fbDiag.authState} (${fbDiag.uid}) • Online: ${navigator.onLine ? "Ya" : "Tidak"}`;
+      }
+      if (meta) {
+        meta.textContent =
+          `Snapshot: ${fbDiag.lastSnapshotAt ? fmtDateTime(fbDiag.lastSnapshotAt) : "-"} • ` +
+          `Write: ${fbDiag.lastWriteAt ? fmtDateTime(fbDiag.lastWriteAt) : "-"} • ` +
+          `Error: ${fbDiag.lastError}`;
+      }
+    }
+
+    async function runFirebaseHealthCheck() {
+      fbDiag.lastError = "-";
+      if (!navigator.onLine) {
+        fbDiag.lastError = "Perangkat offline";
+        renderFbDiag();
+        return;
+      }
+      if (!auth.currentUser) {
+        fbDiag.lastError = "Login Email/Password dulu di tab Keamanan";
+        renderFbDiag();
+        return;
+      }
+      try {
+        const pingRef = doc(db, "grillpos", TENANT_ID, "presence", "ping");
+        await setDoc(pingRef, {
+          uid: auth.currentUser.uid,
+          email: auth.currentUser.email || "",
+          tenantId: TENANT_ID,
+          pingAt: Date.now()
+        }, { merge: true });
+        const snap = await getDoc(pingRef);
+        if (!snap.exists()) throw new Error("Dokumen ping tidak terbaca kembali");
+        fbDiag.lastWriteAt = Date.now();
+        fbDiag.lastSnapshotAt = Date.now();
+        fbDiag.lastError = "-";
+      } catch (err) {
+        fbDiag.lastError = `${err.code || "error"}: ${err.message}`;
+      }
+      renderFbDiag();
+    }
+
+    function switchTab(t) {
+      document.querySelectorAll(".nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+      ["rental","packages","stock","owner","report","security"].forEach(id => {
+        document.getElementById("tab-" + id).classList.toggle("hidden", id !== t);
+      });
+    }
+
+    diagBtn.onclick = async () => {
+      switchTab("security");
+      await runFirebaseHealthCheck();
+    };
+    runFbTestBtn.onclick = runFirebaseHealthCheck;
+
+    function applyLogoUI() {
+      const logo = state.business?.logoDataUrl || "";
+      const headerLogo = document.getElementById("headerLogo");
+      const defaultMark = document.getElementById("defaultLogoMark");
+      if (logo) {
+        headerLogo.src = logo;
+        headerLogo.style.display = "block";
+        defaultMark.style.display = "none";
+      } else {
+        headerLogo.removeAttribute("src");
+        headerLogo.style.display = "none";
+        defaultMark.style.display = "inline";
+      }
+    }
+
+    function compressLogoToDataUrl(file, maxSize = 256) {
+      return new Promise((resolve, reject) => {
+        if (file.type === "image/svg+xml") {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+          return;
+        }
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(url);
+          resolve(canvas.toDataURL("image/png", 0.85));
+        };
+        img.onerror = (err) => { URL.revokeObjectURL(url); reject(err); };
+        img.src = url;
+      });
+    }
+
+    async function logAudit(action, detail) {
+      const entry = { id: "a_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(), role: state.role, action, detail: String(detail) };
+      state.audit.unshift(entry);
+      state.audit = state.audit.slice(0, 20);
+      await enqueueCloud("audit", entry.id, entry);
+    }
+
+    function saveLocal() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    async function loadLocal() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        state = { ...state, ...parsed };
+        if (!Array.isArray(state.packages)) state.packages = [];
+        if (!Array.isArray(state.audit)) state.audit = [];
+        if (!state.business) state.business = { name: "GrillPOS Rental", phone: "", address: "", footer: "", logoDataUrl: "" };
+      }
+      if (!state.pinHash) state.pinHash = await sha256("123456");
+      bizName.value = state.business.name || "";
+      bizPhone.value = state.business.phone || "";
+      bizAddress.value = state.business.address || "";
+      bizFooter.value = state.business.footer || "";
+      applyLogoUI();
+      saveLocal();
+    }
+
+    async function enqueueCloud(colName, id, payload, op = "set") {
+      state.queue.push({ colName, id, payload, op, ts: Date.now() });
+      saveLocal();
+      await flushQueue();
+    }
+
+    async function flushQueue() {
+      const badge = document.getElementById("syncBadge");
+      document.getElementById("queueCount").textContent = `Antrean: ${state.queue.length}`;
+      if (!auth?.currentUser || !navigator.onLine) {
+        badge.textContent = state.queue.length ? "OFFLINE QUEUE" : "LOCAL READY";
+        badge.className = "badge warn";
+        renderFbDiag();
+        return;
+      }
+      const remaining = [];
+      let wroteAny = false;
+      for (const item of state.queue) {
+        try {
+          const ref = doc(db, "grillpos", TENANT_ID, item.colName, item.id);
+          if (item.op === "delete") await deleteDoc(ref);
+          else await setDoc(ref, item.payload, { merge: true });
+          wroteAny = true;
+        } catch (err) {
+          fbDiag.lastError = `${err.code || "error"}: ${err.message}`;
+          remaining.push(item);
+        }
+      }
+      if (wroteAny) {
+        fbDiag.lastWriteAt = Date.now();
+        if (!remaining.length) fbDiag.lastError = "-";
+      }
+      state.queue = remaining;
+      saveLocal();
+      document.getElementById("queueCount").textContent = `Antrean: ${state.queue.length}`;
+      badge.textContent = remaining.length ? "RETRY QUEUE" : "CLOUD SYNCED";
+      badge.className = remaining.length ? "badge warn" : "badge ok";
+      renderFbDiag();
+    }
+
+    function calcLateFee(r) {
+      const endRef = r.endAt || Date.now();
+      const elapsedHours = Math.max(0, (endRef - r.startAt) / 3600000);
+      const lateHours = Math.max(0, Math.ceil(elapsedHours - r.hours));
+      const lateFee = lateHours * (r.lateRate || 0);
+      return { lateHours, lateFee, total: r.subtotal + lateFee };
+    }
+
+    function applyReadOnlyUI() {
+      const locked = Boolean(state.readOnlyOwner);
+      toggleReadOnlyBtn.textContent = locked ? "Read-Only: ON" : "Read-Only: OFF";
+      document.querySelectorAll("[data-write-lock]").forEach(el => { el.disabled = locked; });
+    }
+
+    window.__openInvoice = (id) => {
+      const r = state.rentals.find(x => x.id === id);
+      if (!r) return;
+      const { lateHours, lateFee, total } = calcLateFee(r);
+      const finalAmt = r.status === "done" && r.finalTotal != null ? r.finalTotal : total;
+      const invNo = "INV-" + r.id.replace(/\D/g, "").slice(-8);
+      const statusText = r.status === "done" ? "LUNAS (PAID)" : (r.status === "void" ? "VOID / DIBATALKAN" : "AKTIF");
+      const b = state.business || {};
+      const dueTs = r.startAt + r.hours * 3600000;
+      const logoHtml = b.logoDataUrl
+        ? `<img src="${esc(b.logoDataUrl)}" alt="Logo" style="max-height:48px;max-width:140px;object-fit:contain;margin:0 auto 6px;display:block;" />`
+        : "";
+
+      invoicePreview.innerHTML = `
+        <div class="inv-head">
+          ${logoHtml}
+          <div class="inv-title">${esc(b.name || "GrillPOS Rental")}</div>
+          ${b.address ? `<div>${esc(b.address)}</div>` : ""}
+          ${b.phone ? `<div>WA/Telp: ${esc(b.phone)}</div>` : ""}
+          <div class="inv-status">${statusText}</div>
+        </div>
+        <div class="inv-row"><span>No. Invoice</span><strong>${esc(invNo)}</strong></div>
+        <div class="inv-row"><span>Penyewa</span><span>${esc(r.custName)}</span></div>
+        <div class="inv-row"><span>Mulai</span><span>${esc(fmtDateTime(r.startAt))}</span></div>
+        <div class="inv-row"><span>Batas Kembali</span><span>${esc(fmtDateTime(dueTs))}</span></div>
+        ${r.endAt ? `<div class="inv-row"><span>Selesai</span><span>${esc(fmtDateTime(r.endAt))}</span></div>` : ""}
+        <div class="inv-sep"></div>
+        <div><strong>${esc(r.unitName)}</strong> (${r.hours} jam)</div>
+        ${r.packageName ? `<div>Paket: ${esc(r.packageName)}</div>` : ""}
+        ${r.packageIncludes ? `<div style="font-size:11px;color:#444;">Isi/Bonus: ${esc(r.packageIncludes)}</div>` : ""}
+        <div class="inv-row" style="margin-top:6px;"><span>Biaya Sewa</span><span>${fmtIDR(r.subtotal)}</span></div>
+        <div class="inv-row"><span>Denda Terlambat (${lateHours} jam)</span><span>${fmtIDR(lateFee)}</span></div>
+        <div class="inv-sep"></div>
+        <div class="inv-row inv-total"><span>TOTAL</span><span>${fmtIDR(finalAmt)}</span></div>
+        <div class="inv-foot">${esc(b.footer || "Terima kasih telah menyewa!")}</div>
+      `;
+
+      currentInvoicePlainText = [
+        `*${b.name || "GrillPOS Rental"}*`,
+        b.address || "", b.phone ? `Telp/WA: ${b.phone}` : "",
+        "------------------------",
+        `No. Invoice: ${invNo}`, `Status: ${statusText}`, `Penyewa: ${r.custName}`,
+        `Unit: ${r.unitName} (${r.hours} jam)`,
+        r.packageName ? `Paket: ${r.packageName}` : "",
+        `Mulai: ${fmtDateTime(r.startAt)}`, `Batas: ${fmtDateTime(dueTs)}`,
+        `Biaya Sewa: ${fmtIDR(r.subtotal)}`, `Denda Telat (${lateHours}j): ${fmtIDR(lateFee)}`,
+        `*TOTAL: ${fmtIDR(finalAmt)}*`, "------------------------", b.footer || "Terima kasih!"
+      ].filter(Boolean).join("\n");
+
+      const cleanPhone = (r.custPhone || "").replace(/\D/g, "");
+      waInvLink.href = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(currentInvoicePlainText)}`;
+      invoiceModal.classList.remove("hidden");
+    };
+
+    printModeSelect.onchange = () => { invoicePreview.className = `invoice-sheet ${printModeSelect.value}`; };
+    closeInvBtn.onclick = () => invoiceModal.classList.add("hidden");
+    printInvBtn.onclick = () => window.print();
+    copyInvBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(currentInvoicePlainText); alert("Teks invoice disalin."); }
+      catch { alert("Gagal menyalin teks invoice."); }
+    };
+
+    logoFileInput.onchange = async (e) => {
+      if (state.readOnlyOwner) return alert("Matikan Read-Only Owner Mode untuk mengubah logo.");
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 2 * 1024 * 1024) return alert("Ukuran file maks 2MB sebelum kompresi.");
+      try {
+        state.business.logoDataUrl = await compressLogoToDataUrl(file, 256);
+        saveLocal(); applyLogoUI();
+        await enqueueCloud("settings", "business", state.business);
+        await logAudit("UPDATE_LOGO", file.name);
+        alert("Logo diperbarui.");
+      } catch { alert("Gagal memproses gambar logo."); }
+    };
+
+    resetLogoBtn.onclick = async () => {
+      if (state.readOnlyOwner) return alert("Matikan Read-Only Owner Mode untuk mereset logo.");
+      state.business.logoDataUrl = "";
+      logoFileInput.value = "";
+      saveLocal(); applyLogoUI();
+      await enqueueCloud("settings", "business", state.business);
+      await logAudit("RESET_LOGO", "default");
+    };
+
+    saveBizBtn.onclick = async () => {
+      if (state.readOnlyOwner) return alert("Matikan Read-Only Owner Mode untuk menyimpan profil.");
+      state.business = {
+        ...state.business,
+        name: bizName.value.trim() || "GrillPOS Rental",
+        phone: bizPhone.value.trim(),
+        address: bizAddress.value.trim(),
+        footer: bizFooter.value.trim() || "Terima kasih telah menyewa!"
+      };
+      saveLocal();
+      await enqueueCloud("settings", "business", state.business);
+      await logAudit("UPDATE_BUSINESS", state.business.name);
+      alert("Profil invoice disimpan.");
+    };
+
+    function calcEstimate() {
+      const pkg = state.packages.find(p => p.id === packageSelect.value && p.active);
+      const unit = state.units.find(u => u.id === unitSelect.value);
+      const hours = Math.max(1, Number(hoursInput.value || 1));
+      const inputVal = Number(rateInput.value || unit?.rate || 0);
+      if (pkg) {
+        estTotal.textContent = fmtIDR(inputVal);
+        pricingModeHint.textContent = `Mode harga: Paket (${pkg.name})`;
+      } else {
+        estTotal.textContent = fmtIDR(hours * inputVal);
+        pricingModeHint.textContent = "Mode harga: Per jam (tarif × durasi)";
+      }
+    }
+
+    function resetPkgForm() {
+      editPkgId.value = ""; pkgName.value = ""; pkgHours.value = "6";
+      pkgPrice.value = "100000"; pkgLateRate.value = "15000"; pkgIncludes.value = "";
+      savePkgBtn.textContent = "Simpan Paket";
+      cancelPkgEditBtn.classList.add("hidden");
+    }
+
+    function renderOwner() {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const doneToday = state.rentals.filter(r => r.status === "done" && new Date(r.endAt || r.startAt).toISOString().slice(0, 10) === todayKey);
+      const todayRev = doneToday.reduce((s, r) => s + (r.finalTotal ?? r.subtotal), 0);
+      const active = state.rentals.filter(r => r.status === "active");
+      const lateCount = active.filter(r => calcLateFee(r).lateHours > 0).length;
+      const remainingUnits = state.units.reduce((s, u) => s + Number(u.qty || 0), 0);
+      const usedUnits = active.length;
+      const voided = state.rentals.filter(r => r.status === "void").length;
+
+      ownerTodayRev.textContent = fmtIDR(todayRev);
+      ownerActiveLate.textContent = `${active.length} / ${lateCount}`;
+      ownerUnitRatio.textContent = `${usedUnits} / ${remainingUnits}`;
+      ownerVoidCount.textContent = String(voided);
+
+      const pres = state.presence;
+      const isOnline = pres && (Date.now() - Number(pres.lastSeen || 0) < 90000);
+      cashierPresenceBadge.textContent = isOnline ? "Kasir: Online" : "Kasir: Offline";
+      cashierPresenceBadge.className = `badge ${isOnline ? "ok" : "warn"}`;
+      presenceDetail.textContent = pres ? `${pres.email || "Kasir"} • Terakhir: ${fmtDateTime(pres.lastSeen)}` : "Menunggu heartbeat kasir...";
+
+      ownerFeed.innerHTML = state.audit.slice(0, 8).map(a =>
+        `<div class="item"><div class="row" style="justify-content:space-between;"><strong>${esc(a.action)}</strong><span class="muted">${esc(a.role)}</span></div><div class="muted">${esc(a.detail)} • ${fmtDateTime(a.at)}</div></div>`
+      ).join("") || `<div class="muted">Belum ada aktivitas.</div>`;
+    }
+
+    function render() {
+      roleBadge.textContent = state.role.toUpperCase();
+      applyReadOnlyUI();
+
+      const prevUnit = unitSelect.value;
+      unitSelect.innerHTML = state.units.map(u => `<option value="${esc(u.id)}">${esc(u.name)} (Sisa: ${u.qty})</option>`).join("");
+      if (state.units.some(u => u.id === prevUnit)) unitSelect.value = prevUnit;
+
+      const prevPkgUnit = pkgUnitSelect.value;
+      pkgUnitSelect.innerHTML = state.units.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join("");
+      if (state.units.some(u => u.id === prevPkgUnit)) pkgUnitSelect.value = prevPkgUnit;
+
+      const activePackages = state.packages.filter(p => p.active);
+      const prevPkg = packageSelect.value;
+      packageSelect.innerHTML = `<option value="">-- Sewa Reguler (Per Jam) --</option>` +
+        activePackages.map(p => `<option value="${esc(p.id)}">${esc(p.name)} — ${fmtIDR(p.price)} (${p.hours}j)</option>`).join("");
+      if (activePackages.some(p => p.id === prevPkg)) packageSelect.value = prevPkg;
+
+      const selectedPkg = activePackages.find(p => p.id === packageSelect.value);
+      if (selectedPkg) {
+        selectedPkgInfo.classList.remove("hidden");
+        selectedPkgInfo.textContent = `Isi paket: ${selectedPkg.includes || "Tanpa tambahan"}`;
+      } else {
+        selectedPkgInfo.classList.add("hidden");
+        const selUnit = state.units.find(u => u.id === unitSelect.value) || state.units[0];
+        if (selUnit && !rateInput.dataset.touched) rateInput.value = selUnit.rate;
+      }
+      calcEstimate();
+
+      const active = state.rentals.filter(r => r.status === "active");
+      activeRentals.innerHTML = active.map(r => {
+        const { lateHours, total } = calcLateFee(r);
+        const ro = state.readOnlyOwner ? "disabled" : "";
+        return `
+          <div class="item">
+            <div class="row" style="justify-content:space-between;"><strong>${esc(r.custName)}</strong><span class="badge">${lateHours ? `Telat ${lateHours}j` : "Aktif"}</span></div>
+            <div class="muted">${esc(r.unitName)}${r.packageName ? ` • Paket: ${esc(r.packageName)}` : ""} • ${r.hours}j • Total ${fmtIDR(total)}</div>
+            <div class="row">
+              <button class="sm" ${ro} onclick="window.__finishRental('${r.id}')">Selesai</button>
+              <button class="secondary sm" onclick="window.__openInvoice('${r.id}')">Cetak Invoice</button>
+              ${state.role === "admin" ? `<button class="danger sm" ${ro} onclick="window.__voidRental('${r.id}')">Void</button>` : ""}
+            </div>
+          </div>`;
+      }).join("") || `<div class="muted">Belum ada sewa aktif.</div>`;
+
+      pkgCountBadge.textContent = `${state.packages.length} Paket`;
+      const ro = state.readOnlyOwner ? "disabled" : "";
+      packageList.innerHTML = state.packages.map(p => {
+        const u = state.units.find(x => x.id === p.unitId);
+        return `
+          <div class="item">
+            <div class="row" style="justify-content:space-between;"><strong>${esc(p.name)}</strong><span class="badge ${p.active ? "ok" : "warn"}">${p.active ? "AKTIF" : "NONAKTIF"}</span></div>
+            <div class="muted">${esc(u ? u.name : "Unit terhapus")} • ${p.hours} jam • ${fmtIDR(p.price)} • Denda ${fmtIDR(p.lateRate)}/jam</div>
+            ${p.includes ? `<div class="pkg-note">Bonus/Isi: ${esc(p.includes)}</div>` : ""}
+            <div class="row">
+              <button class="secondary sm" ${ro} onclick="window.__editPkg('${p.id}')">Edit</button>
+              <button class="secondary sm" ${ro} onclick="window.__togglePkg('${p.id}')">${p.active ? "Nonaktifkan" : "Aktifkan"}</button>
+              <button class="danger sm" ${ro} onclick="window.__deletePkg('${p.id}')">Hapus</button>
+            </div>
+          </div>`;
+      }).join("") || `<div class="muted">Belum ada paket grill.</div>`;
+
+      stockList.innerHTML = state.units.map(u => `
+        <div class="item row" style="justify-content:space-between;">
+          <div><strong>${esc(u.name)}</strong><div class="muted">Stok: ${u.qty} • ${fmtIDR(u.rate)}/jam</div></div>
+          <div class="row">
+            <button class="secondary sm" ${ro} onclick="window.__adjStock('${u.id}', 1)">+1</button>
+            <button class="secondary sm" ${ro} onclick="window.__adjStock('${u.id}', -1)">-1</button>
+          </div>
+        </div>`).join("");
+
+      const valid = state.rentals.filter(r => r.status === "done");
+      const voided = state.rentals.filter(r => r.status === "void");
+      revTotal.textContent = fmtIDR(valid.reduce((s, r) => s + (r.finalTotal ?? r.subtotal), 0));
+      voidCount.textContent = String(voided.length);
+      historyList.innerHTML = state.rentals.slice(0, 15).map(r => `
+        <div class="item">
+          <div class="row" style="justify-content:space-between;"><span>${esc(r.custName)} — ${esc(r.unitName)}${r.packageName ? ` (${esc(r.packageName)})` : ""}</span><span class="badge">${esc(r.status)}</span></div>
+          <div class="row" style="justify-content:space-between;"><span class="muted">${fmtIDR(r.finalTotal ?? r.subtotal)}</span><button class="secondary sm" onclick="window.__openInvoice('${r.id}')">Cetak Invoice</button></div>
+        </div>`).join("");
+
+      auditList.innerHTML = state.audit.map(a => `<div>• [${esc(a.role)}] ${esc(a.action)}: ${esc(a.detail)}</div>`).join("") || "Kosong";
+      renderOwner();
+      renderFbDiag();
+    }
+
+    toggleReadOnlyBtn.onclick = () => {
+      state.readOnlyOwner = !state.readOnlyOwner;
+      saveLocal();
+      render();
+    };
+
+    savePkgBtn.onclick = async () => {
+      if (state.readOnlyOwner) return alert("Read-Only Owner Mode aktif.");
+      const name = pkgName.value.trim();
+      const unitId = pkgUnitSelect.value;
+      const hours = Math.max(1, Number(pkgHours.value || 6));
+      const price = Math.max(1000, Number(pkgPrice.value || 0));
+      const lateRate = Math.max(0, Number(pkgLateRate.value || 0));
+      const includes = pkgIncludes.value.trim();
+      if (!name || !unitId) return alert("Isi nama paket dan pilih unit grill.");
+      const existingId = editPkgId.value;
+      if (existingId) {
+        const idx = state.packages.findIndex(p => p.id === existingId);
+        if (idx >= 0) {
+          state.packages[idx] = { ...state.packages[idx], name, unitId, hours, price, lateRate, includes };
+          await enqueueCloud("packages", existingId, state.packages[idx]);
+          await logAudit("EDIT_PACKAGE", `${name} (${fmtIDR(price)})`);
+        }
+      } else {
+        const pkg = { id: "p_" + Date.now(), name, unitId, hours, price, lateRate, includes, active: true };
+        state.packages.unshift(pkg);
+        await enqueueCloud("packages", pkg.id, pkg);
+        await logAudit("ADD_PACKAGE", `${name} (${fmtIDR(price)})`);
+      }
+      resetPkgForm(); saveLocal(); render();
+    };
+    cancelPkgEditBtn.onclick = resetPkgForm;
+
+    window.__editPkg = (id) => {
+      const p = state.packages.find(x => x.id === id);
+      if (!p) return;
+      editPkgId.value = p.id; pkgName.value = p.name; pkgUnitSelect.value = p.unitId;
+      pkgHours.value = p.hours; pkgPrice.value = p.price; pkgLateRate.value = p.lateRate; pkgIncludes.value = p.includes || "";
+      savePkgBtn.textContent = "Update Paket"; cancelPkgEditBtn.classList.remove("hidden");
+    };
+    window.__togglePkg = async (id) => {
+      const p = state.packages.find(x => x.id === id);
+      if (!p) return;
+      p.active = !p.active; saveLocal();
+      await enqueueCloud("packages", p.id, p);
+      await logAudit("TOGGLE_PACKAGE", `${p.name} -> ${p.active ? "aktif" : "nonaktif"}`);
+      render();
+    };
+    window.__deletePkg = async (id) => {
+      const p = state.packages.find(x => x.id === id);
+      if (!p || !confirm(`Hapus paket "${p.name}"?`)) return;
+      state.packages = state.packages.filter(x => x.id !== id); saveLocal();
+      await enqueueCloud("packages", id, null, "delete");
+      await logAudit("DELETE_PACKAGE", p.name);
+      render();
+    };
+
+    packageSelect.onchange = () => {
+      const pkg = state.packages.find(p => p.id === packageSelect.value && p.active);
+      if (pkg) {
+        if (state.units.some(u => u.id === pkg.unitId)) unitSelect.value = pkg.unitId;
+        hoursInput.value = pkg.hours; rateInput.value = pkg.price; lateRateInput.value = pkg.lateRate;
+        rateInput.dataset.touched = "1";
+      } else {
+        const u = state.units.find(x => x.id === unitSelect.value);
+        if (u) rateInput.value = u.rate;
+        rateInput.dataset.touched = "";
+      }
+      render();
+    };
+
+    window.__finishRental = async (id) => {
+      const r = state.rentals.find(x => x.id === id);
+      if (!r || r.status !== "active") return;
+      r.endAt = Date.now(); r.finalTotal = calcLateFee(r).total; r.status = "done";
+      const u = state.units.find(x => x.id === r.unitId);
+      if (u) { u.qty += 1; await enqueueCloud("units", u.id, u); }
+      saveLocal();
+      await enqueueCloud("rentals", r.id, r);
+      await logAudit("FINISH_RENTAL", `${r.id} (${fmtIDR(r.finalTotal)})`);
+      render();
+    };
+    window.__voidRental = async (id) => {
+      if (state.role !== "admin") return alert("Hanya admin/owner yang bisa Void.");
+      const r = state.rentals.find(x => x.id === id);
+      if (!r) return;
+      r.status = "void"; r.endAt = Date.now();
+      const u = state.units.find(x => x.id === r.unitId);
+      if (u) { u.qty += 1; await enqueueCloud("units", u.id, u); }
+      saveLocal();
+      await enqueueCloud("rentals", r.id, r);
+      await logAudit("VOID_RENTAL", r.id);
+      render();
+    };
+    window.__adjStock = async (id, delta) => {
+      const u = state.units.find(x => x.id === id);
+      if (!u) return;
+      u.qty = Math.max(0, u.qty + delta); saveLocal();
+      await enqueueCloud("units", u.id, u);
+      await logAudit("STOCK_ADJ", `${u.name} ${delta > 0 ? "+1" : "-1"}`);
+      render();
+    };
+
+    createRentalBtn.onclick = async () => {
+      if (state.readOnlyOwner) return alert("Read-Only Owner Mode aktif.");
+      const custName = custNameInput.value.trim();
+      const custPhone = custPhoneInput.value.trim();
+      const unit = state.units.find(u => u.id === unitSelect.value);
+      const pkg = state.packages.find(p => p.id === packageSelect.value && p.active);
+      if (!custName || !unit || unit.qty < 1) return alert("Lengkapi nama penyewa & pastikan stok tersedia.");
+      const hours = Math.max(1, Number(hoursInput.value || 1));
+      const rate = Number(rateInput.value || (pkg ? pkg.price : unit.rate));
+      const baseExpected = pkg ? pkg.price : unit.rate;
+      if (rate !== baseExpected && state.role !== "admin") return alert("Override harga hanya untuk Admin/Owner.");
+      const rental = {
+        id: "r_" + Date.now(), custName, custPhone,
+        unitId: unit.id, unitName: unit.name,
+        packageId: pkg ? pkg.id : null, packageName: pkg ? pkg.name : null, packageIncludes: pkg ? (pkg.includes || "") : "",
+        hours, rate, lateRate: Number(lateRateInput.value || 0),
+        subtotal: pkg ? rate : hours * rate, startAt: Date.now(), status: "active"
+      };
+      unit.qty -= 1;
+      state.rentals.unshift(rental);
+      custNameInput.value = ""; custPhoneInput.value = ""; packageSelect.value = ""; rateInput.dataset.touched = "";
+      saveLocal();
+      await enqueueCloud("rentals", rental.id, rental);
+      await enqueueCloud("units", unit.id, unit);
+      await logAudit("CREATE_RENTAL", `${custName} - ${unit.name}`);
+      render();
+    };
+
+    addUnitBtn.onclick = async () => {
+      if (state.readOnlyOwner) return alert("Read-Only Owner Mode aktif.");
+      const name = newUnitName.value.trim();
+      const qty = Math.max(1, Number(newUnitQty.value || 1));
+      const rate = Math.max(1000, Number(newUnitRate.value || 15000));
+      if (!name) return;
+      const u = { id: "u_" + Date.now(), name, qty, rate };
+      state.units.push(u); newUnitName.value = "";
+      saveLocal();
+      await enqueueCloud("units", u.id, u);
+      await logAudit("ADD_UNIT", `${name} (${qty})`);
+      render();
+    };
+
+    exportJsonBtn.onclick = () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `grillpos-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+    };
+    syncNowBtn.onclick = flushQueue;
+    rateInput.oninput = () => { rateInput.dataset.touched = "1"; calcEstimate(); };
+    hoursInput.oninput = calcEstimate;
+    unitSelect.onchange = () => { if (!packageSelect.value) rateInput.dataset.touched = ""; render(); };
+
+    unlockBtn.onclick = async () => {
+      const now = Date.now();
+      if (state.lockUntil > now) { lockMsg.textContent = `Terkunci ${Math.ceil((state.lockUntil - now)/1000)} detik.`; return; }
+      const h = await sha256(pinInput.value.trim());
+      if (h === state.pinHash) {
+        state.failedAttempts = 0; state.lastActivity = now; saveLocal();
+        lockScreen.classList.add("hidden"); pinInput.value = ""; lockMsg.textContent = "";
+      } else {
+        state.failedAttempts += 1;
+        if (state.failedAttempts >= MAX_PIN_ATTEMPTS) { state.lockUntil = now + LOCKOUT_MS; state.failedAttempts = 0; }
+        saveLocal(); lockMsg.textContent = "PIN salah.";
+      }
+    };
+    lockBtn.onclick = () => lockScreen.classList.remove("hidden");
+
+    savePinBtn.onclick = async () => {
+      const pin = newPinInput.value.trim();
+      if (pin) {
+        if (!/^\d{4,8}$/.test(pin)) return alert("PIN harus 4-8 digit angka.");
+        state.pinHash = await sha256(pin); newPinInput.value = "";
+      }
+      state.role = roleSelect.value;
+      saveLocal(); render();
+      await logAudit("SECURITY_UPDATE", `role=${state.role}`);
+      alert("Pengaturan PIN & Role disimpan.");
+    };
+
+    async function sendPresenceHeartbeat(user) {
+      if (!user || !navigator.onLine) return;
+      const payload = { email: user.email || "", role: state.role, lastSeen: Date.now() };
+      try {
+        await setDoc(doc(db, "grillpos", TENANT_ID, "presence", "cashier"), payload, { merge: true });
+        fbDiag.lastWriteAt = Date.now();
+        renderFbDiag();
+      } catch (err) {
+        fbDiag.lastError = `${err.code || "error"}: ${err.message}`;
+        renderFbDiag();
+      }
+    }
+
+    loginBtn.onclick = async () => {
+      try {
+        await signInWithEmailAndPassword(auth, authEmail.value.trim(), authPass.value);
+        await logAudit("AUTH_LOGIN", authEmail.value.trim());
+      } catch (e) {
+        fbDiag.lastError = e.code || e.message;
+        renderFbDiag();
+        alert("Login gagal: " + e.message);
+      }
+    };
+    logoutBtn.onclick = async () => { await signOut(auth); };
+
+    function clearListeners() { unsubs.forEach(fn => fn()); unsubs = []; }
+
+    onAuthStateChanged(auth, (user) => {
+      clearListeners();
+      fbDiag.authState = user ? "signed-in" : "signed-out";
+      fbDiag.uid = user ? user.uid.slice(0, 8) + "…" : "-";
+      renderFbDiag();
+      if (!user) return;
+
+      sendPresenceHeartbeat(user);
+      const hb = setInterval(() => sendPresenceHeartbeat(user), 30000);
+      unsubs.push(() => clearInterval(hb));
+
+      const markSnap = () => { fbDiag.lastSnapshotAt = Date.now(); fbDiag.lastError = "-"; renderFbDiag(); };
+      const markErr = (tag, err) => { fbDiag.lastError = `${tag}: ${err.code || err.message}`; renderFbDiag(); };
+
+      unsubs.push(onSnapshot(collection(db, "grillpos", TENANT_ID, "rentals"), snap => {
+        markSnap();
+        const list = snap.docs.map(d => d.data());
+        if (list.length) { state.rentals = list.sort((a,b) => b.startAt - a.startAt); saveLocal(); render(); }
+      }, err => markErr("rentals", err)));
+
+      unsubs.push(onSnapshot(collection(db, "grillpos", TENANT_ID, "packages"), snap => {
+        markSnap();
+        const list = snap.docs.map(d => d.data());
+        if (list.length) { state.packages = list; saveLocal(); render(); }
+      }, err => markErr("packages", err)));
+
+      unsubs.push(onSnapshot(collection(db, "grillpos", TENANT_ID, "units"), snap => {
+        markSnap();
+        const list = snap.docs.map(d => d.data());
+        if (list.length) { state.units = list; saveLocal(); render(); }
+      }, err => markErr("units", err)));
+
+      unsubs.push(onSnapshot(collection(db, "grillpos", TENANT_ID, "audit"), snap => {
+        markSnap();
+        const list = snap.docs.map(d => d.data()).sort((a,b) => String(b.at).localeCompare(String(a.at)));
+        if (list.length) { state.audit = list.slice(0, 20); saveLocal(); renderOwner(); }
+      }, err => markErr("audit", err)));
+
+      unsubs.push(onSnapshot(doc(db, "grillpos", TENANT_ID, "presence", "cashier"), snap => {
+        markSnap();
+        if (snap.exists()) { state.presence = snap.data(); saveLocal(); renderOwner(); }
+      }, err => markErr("presence", err)));
+
+      unsubs.push(onSnapshot(doc(db, "grillpos", TENANT_ID, "settings", "business"), snap => {
+        markSnap();
+        if (snap.exists()) {
+          state.business = { ...state.business, ...snap.data() };
+          bizName.value = state.business.name || ""; bizPhone.value = state.business.phone || "";
+          bizAddress.value = state.business.address || ""; bizFooter.value = state.business.footer || "";
+          applyLogoUI(); saveLocal();
+        }
+      }, err => markErr("settings", err)));
+
+      flushQueue();
+    });
+
+    document.querySelectorAll(".nav button").forEach(btn => {
+      btn.onclick = () => switchTab(btn.dataset.tab);
+    });
+
+    ["pointerdown","keydown"].forEach(ev => addEventListener(ev, () => { state.lastActivity = Date.now(); }));
+    setInterval(() => {
+      if (lockScreen.classList.contains("hidden") && Date.now() - state.lastActivity > AUTO_LOCK_MS) {
+        lockScreen.classList.remove("hidden");
+      }
+      renderOwner();
+      renderFbDiag();
+    }, 10000);
+    addEventListener("online", flushQueue);
+    addEventListener("offline", renderFbDiag);
+
+    await loadLocal();
+    render();
+    flushQueue();
+  </script>
+</body>
+</html>
