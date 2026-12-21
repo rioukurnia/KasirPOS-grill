@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#14110f" />
+  <title>GrillPOS Cloud — Kasir Persewaan Grill</title>
+  <style>
+    :root {
+      --bg: #14110f;
+      --card: #1f1a17;
+      --card-2: #29221e;
+      --text: #f5efe9;
+      --muted: #b5a89d;
+      --accent: #f97316;
+      --accent-2: #ea580c;
+      --ok: #22c55e;
+      --warn: #eab308;
+      --danger: #ef4444;
+      --border: rgba(255,255,255,.09);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: 84px;
+    }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(20,17,15,.92); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .brand { font-weight: 800; letter-spacing: .3px; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      font-size: 11px; padding: 3px 8px; border-radius: 999px;
+      background: var(--card-2); border: 1px solid var(--border); color: var(--muted);
+      text-decoration: none;
+    }
+    .badge.ok { color: var(--ok); border-color: rgba(34,197,94,.35); }
+    .badge.warn { color: var(--warn); border-color: rgba(234,179,8,.35); }
+    .badge.accent { color: var(--accent); border-color: rgba(249,115,22,.4); }
+    main { max-width: 720px; margin: 0 auto; padding: 14px; display: grid; gap: 12px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px; display: grid; gap: 10px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .grid { display: grid; gap: 8px; }
+    label { font-size: 12px; color: var(--muted); display: grid; gap: 4px; }
+    input, select, textarea {
+      width: 100%; background: var(--card-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 14px;
+    }
+    button {
+      background: var(--accent); color: #fff; border: 0; border-radius: 10px;
+      padding: 10px 14px; font-weight: 700; font-size: 14px; cursor: pointer;
+    }
+    button.secondary { background: var(--card-2); color: var(--text); border: 1px solid var(--border); }
+    button.danger { background: var(--danger); }
+    button.sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+    .kpi { font-size: 20px; font-weight: 800; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .item {
+      background: var(--card-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px; display: grid; gap: 6px;
+    }
+    .nav {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+      background: var(--card); border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 4px; gap: 2px;
+    }
+    .nav button {
+      background: transparent; color: var(--muted); font-size: 11px;
+      padding: 8px 2px; border-radius: 10px; font-weight: 600;
+    }
+    .nav button.active { background: rgba(249,115,22,.16); color: var(--accent); }
+    .hidden { display: none !important; }
+    .lock-screen, .modal-backdrop {
+      position: fixed; inset: 0; z-index: 100; background: rgba(10,8,7,.92);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-card {
+      width: 100%; max-width: 520px; max-height: 92vh; overflow-y: auto;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 16px; display: grid; gap: 12px;
+    }
+    pre {
+      margin: 0; background: #0f0c0a; padding: 10px; border-radius: 10px;
+      font-size: 11px; overflow-x: auto; color: #e7d8c9;
+    }
+    .pkg-note { font-size: 12px; color: #f5d0a9; }
+
+    /* Invoice Preview Sheet */
+    .invoice-sheet {
+      background: #fff; color: #111; border-radius: 10px; padding: 18px;
+      font-family: "Courier New", ui-monospace, monospace; font-size: 12px; line-height: 1.45;
+      margin: 0 auto; width: 100%;
+    }
+    .invoice-sheet.mode-a4 { font-family: system-ui, -apple-system, sans-serif; font-size: 13px; max-width: 100%; }
+    .invoice-sheet.mode-80mm { max-width: 80mm; padding: 10px; font-size: 11.5px; }
+    .invoice-sheet.mode-58mm { max-width: 58mm; padding: 8px; font-size: 10.5px; }
+    .inv-head { text-align: center; border-bottom: 1px dashed #666; padding-bottom: 8px; margin-bottom: 8px; }
+    .inv-title { font-weight: 800; font-size: 15px; }
+    .inv-row { display: flex; justify-content: space-between; gap: 8px; }
+    .inv-sep { border-top: 1px dashed #666; margin: 8px 0; }
+    .inv-total { font-weight: 800; font-size: 14px; }
+    .inv-status {
+      display: inline-block; padding: 2px 8px; border-radius: 4px;
+      font-weight: 700; font-size: 10px; border: 1px solid #111; margin-top: 4px;
+    }
+    .inv-foot { text-align: center; font-size: 11px; color: #444; margin-top: 10px; }
+
+    @media print {
+      body { background: #fff !important; padding: 0 !important; }
+      header, main, nav, #lockScreen, .no-print { display: none !important; }
+      #invoiceModal {
+        position: static !important; background: transparent !important;
+        padding: 0 !important; display: block !important;
+      }
+      .modal-card {
+        border: 0 !important; box-shadow: none !important; max-height: none !important;
+        overflow: visible !important; padding: 0 !important; background: #fff !important; max-width: 100% !important;
+      }
+      .invoice-sheet { border-radius: 0 !important; box-shadow: none !important; margin: 0 !important; }
+      .invoice-sheet.mode-80mm { width: 76mm !important; }
+      .invoice-sheet.mode-58mm { width: 54mm !important; }
+    }
+  </style>
+</head>
+<body>
+  <!-- LOCK SCREEN -->
+  <div id="lockScreen" class="lock-screen">
+    <div class="card" style="width:100%;max-width:380px;">
+      <div class="brand">GrillPOS Security Lock</div>
+      <div class="muted">Masukkan PIN kasir (default awal: <code>123456</code>, segera ganti di tab Keamanan).</div>
+      <input id="pinInput" type="password" inputmode="numeric" maxlength="8" placeholder="PIN kasir" />
+      <button id="unlockBtn">Buka Kunci</button>
+      <div id="lockMsg" class="muted"></div>
+    </div>
+  </div>
+
+  <!-- INVOICE MODAL -->
+  <div id="invoiceModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="row no-print" style="justify-content:space-between;">
+        <strong>Cetak Invoice Pelanggan</strong>
+        <button id="closeInvBtn" class="secondary sm">Tutup</button>
+      </div>
+      <div class="row no-print">
+        <label style="flex:1;">Ukuran Kertas
+          <select id="printModeSelect">
+            <option value="mode-a4">A4 / Standar PDF</option>
+            <option value="mode-80mm">Thermal 80mm</option>
+            <option value="mode-58mm">Thermal 58mm</option>
+          </select>
+        </label>
+      </div>
+      <div id="invoicePreview" class="invoice-sheet mode-a4"></div>
+      <div class="row no-print" style="justify-content:space-between;">
+        <button id="printInvBtn" style="flex:1;">Cetak / Simpan PDF</button>
+        <button id="copyInvBtn" class="secondary sm">Salin Teks</button>
+        <a id="waInvLink" class="badge accent" target="_blank" rel="noopener">Kirim WA</a>
+      </div>
+    </div>
+  </div>
+
+  <header>
+    <div class="brand">GrillPOS <span id="roleBadge" class="badge">KASIR</span></div>
+    <div class="row">
+      <span id="syncBadge" class="badge warn">OFFLINE QUEUE</span>
+      <button id="lockBtn" class="secondary sm">Kunci</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- TAB 1: SEWA -->
+    <section id="tab-rental" class="card">
+      <div class="row" style="justify-content:space-between;">
+        <strong>Transaksi Sewa Baru</strong>
+        <span id="queueCount" class="muted">Antrean: 0</span>
+      </div>
+      <label>Pilih Paket Grill (Opsional)
+        <select id="packageSelect"></select>
+      </label>
+      <div id="selectedPkgInfo" class="muted hidden"></div>
+      <div class="grid-2">
+        <label>Nama Penyewa <input id="custName" type="text" placeholder="Contoh: Budi" /></label>
+        <label>No. WhatsApp <input id="custPhone" type="tel" placeholder="081234567890" /></label>
+      </div>
+      <div class="grid-2">
+        <label>Unit Grill <select id="unitSelect"></select></label>
+        <label>Durasi (Jam) <input id="hoursInput" type="number" min="1" value="6" /></label>
+      </div>
+      <div class="grid-2">
+        <label>Harga Paket / Tarif per Jam (IDR) <input id="rateInput" type="number" min="0" step="1000" /></label>
+        <label>Denda Terlambat / Jam <input id="lateRateInput" type="number" min="0" step="1000" value="15000" /></label>
+      </div>
+      <div class="muted" id="pricingModeHint">Mode harga: Per jam (otomatis berubah ke harga paket jika memilih paket).</div>
+      <div class="row" style="justify-content:space-between;">
+        <div>
+          <div class="muted">Estimasi Total</div>
+          <div id="estTotal" class="kpi">Rp0</div>
+        </div>
+        <button id="createRentalBtn">Simpan Sewa</button>
+      </div>
+      <div id="activeRentals" class="grid"></div>
+    </section>
+
+    <!-- TAB 2: PAKET -->
+    <section id="tab-packages" class="card hidden">
+      <div class="row" style="justify-content:space-between;">
+        <strong>Kelola Paket Grill</strong>
+        <span class="badge accent" id="pkgCountBadge">0 Paket</span>
+      </div>
+      <input id="editPkgId" type="hidden" />
+      <label>Nama Paket <input id="pkgName" type="text" placeholder="Contoh: Paket Hemat Berdua" /></label>
+      <div class="grid-2">
+        <label>Unit Grill Utama <select id="pkgUnitSelect"></select></label>
+        <label>Durasi Paket (Jam) <input id="pkgHours" type="number" min="1" value="6" /></label>
+      </div>
+      <div class="grid-2">
+        <label>Harga Paket (IDR) <input id="pkgPrice" type="number" min="1000" step="1000" value="100000" /></label>
+        <label>Denda Telat / Jam <input id="pkgLateRate" type="number" min="0" step="1000" value="15000" /></label>
+      </div>
+      <label>Isi Paket / Bonus (opsional) <input id="pkgIncludes" type="text" placeholder="Contoh: 1 kg arang, penjepit, kipas" /></label>
+      <div class="row">
+        <button id="savePkgBtn">Simpan Paket</button>
+        <button id="cancelPkgEditBtn" class="secondary hidden">Batal Edit</button>
+      </div>
+      <div id="packageList" class="grid"></div>
+    </section>
+
+    <!-- TAB 3: STOK -->
+    <section id="tab-stock" class="card hidden">
+      <strong>Inventaris Unit Grill</strong>
+      <div class="grid-2">
+        <label>Nama Unit <input id="newUnitName" type="text" placeholder="Weber Kettle 57cm" /></label>
+        <label>Jumlah Stok <input id="newUnitQty" type="number" min="1" value="1" /></label>
+      </div>
+      <label>Tarif Dasar / Jam (IDR) <input id="newUnitRate" type="number" min="1000" value="25000" /></label>
+      <button id="addUnitBtn">Tambah Unit</button>
+      <div id="stockList" class="grid"></div>
+    </section>
+
+    <!-- TAB 4: LAPORAN -->
+    <section id="tab-report" class="card hidden">
+      <strong>Laporan &amp; Riwayat</strong>
+      <div class="grid-2">
+        <div class="item">
+          <div class="muted">Pendapatan Bersih</div>
+          <div id="revTotal" class="kpi">Rp0</div>
+        </div>
+        <div class="item">
+          <div class="muted">Void / Refund</div>
+          <div id="voidCount" class="kpi">0</div>
+        </div>
+      </div>
+      <div class="row">
+        <button id="exportJsonBtn" class="secondary sm">Backup JSON</button>
+        <button id="syncNowBtn" class="sm">Sinkron Cloud</button>
+      </div>
+      <div id="historyList" class="grid"></div>
+      <div class="item">
+        <div class="muted">Audit Log (20 terakhir)</div>
+        <div id="auditList" class="muted"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: KEAMANAN & PROFIL INVOICE -->
+    <section id="tab-security" class="card hidden">
+      <strong>Profil Usaha (Header Invoice)</strong>
+      <div class="grid-2">
+        <label>Nama Usaha <input id="bizName" type="text" placeholder="GrillPOS Rental" /></label>
+        <label>Telepon / WA Usaha <input id="bizPhone" type="tel" placeholder="0812-xxxx-xxxx" /></label>
+      </div>
+      <label>Alamat Usaha <input id="bizAddress" type="text" placeholder="Jl. Contoh No. 123, Yogyakarta" /></label>
+      <label>Catatan Kaki Invoice <input id="bizFooter" type="text" placeholder="Terima kasih telah menyewa! Harap kembalikan unit bersih." /></label>
+      <button id="saveBizBtn" class="sm">Simpan Profil Invoice</button>
+
+      <div style="border-top:1px solid var(--border);margin:4px 0;"></div>
+
+      <strong>Firebase Cloud &amp; Keamanan</strong>
+      <div class="grid-2">
+        <label>Email Kasir/Admin <input id="authEmail" type="email" placeholder="kasir@toko.id" /></label>
+        <label>Password <input id="authPass" type="password" placeholder="••••••••" /></label>
+      </div>
+      <div class="row">
+        <button id="loginBtn" class="sm">Login Cloud</button>
+        <button id="logoutBtn" class="secondary sm">Logout</button>
+      </div>
+      <div class="grid-2">
+        <label>PIN Baru (4-8 digit) <input id="newPinInput" type="password" inputmode="numeric" /></label>
+        <label>Role Aktif
+          <select id="roleSelect">
+            <option value="kasir">Kasir</option>
+            <option value="admin">Admin (Void/Refund/Override)</option>
+          </select>
+        </label>
+      </div>
+      <button id="savePinBtn" class="secondary sm">Simpan PIN &amp; Role</button>
+      <div class="muted">Firestore Security Rules (template):</div>
+      <pre>rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /grillpos/{tenantId}/{col}/{docId} {
+      allow read, write: if request.auth != null
+        && request.auth.token.tenantId == tenantId;
+    }
+  }
+}</pre>
+    </section>
+  </main>
+
+  <nav class="nav">
+    <button data-tab="rental" class="active">Sewa</button>
+    <button data-tab="packages">Paket</button>
+    <button data-tab="stock">Stok</button>
+    <button data-tab="report">Laporan</button>
+    <button data-tab="security">Keamanan</button>
+  </nav>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import { getFirestore, doc, setDoc, deleteDoc, collection, onSnapshot, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyB5agCmOhFN8MtKVACuFbuZFGiFEv8Mos0",
+      authDomain: "aplikasi-kasir-grill.firebaseapp.com",
+      projectId: "aplikasi-kasir-grill",
+      storageBucket: "aplikasi-kasir-grill.firebasestorage.app",
+      messagingSenderId: "782790388185",
+      appId: "1:782790388185:web:363f06fbdc7ed053a211c8"
+    };
+    const TENANT_ID = "default-tenant";
+
+    const STORAGE_KEY = "grillpos_v4_state";
+    const AUTO_LOCK_MS = 3 * 60 * 1000;
+    const MAX_PIN_ATTEMPTS = 5;
+    const LOCKOUT_MS = 60 * 1000;
+
+    const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    const fmtIDR = (n) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(Number(n || 0));
+    const fmtDateTime = (ts) => new Date(ts).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+
+    async function sha256(text) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    let state = {
+      business: {
+        name: "GrillPOS Rental",
+        phone: "0812-3456-7890",
+        address: "Yogyakarta",
+        footer: "Terima kasih telah menyewa! Harap kembalikan unit dalam kondisi bersih."
+      },
+      units: [
+        { id: "u1", name: "Portable Grill 2 Burner", qty: 5, rate: 20000 },
+        { id: "u2", name: "Charcoal BBQ Set", qty: 3, rate: 15000 }
+      ],
+      packages: [
+        { id: "p1", name: "Paket Hemat 6 Jam", unitId: "u2", hours: 6, price: 75000, lateRate: 15000, includes: "1 kg arang, penjepit, kipas", active: true },
+        { id: "p2", name: "Paket Party 12 Jam", unitId: "u1", hours: 12, price: 185000, lateRate: 20000, includes: "2 tabung gas portable, capit, sikat", active: true }
+      ],
+      rentals: [],
+      queue: [],
+      audit: [],
+      role: "kasir",
+      pinHash: null,
+      failedAttempts: 0,
+      lockUntil: 0,
+      lastActivity: Date.now()
+    };
+
+    const app = initializeApp(FIREBASE_CONFIG);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    enableIndexedDbPersistence(db).catch(() => {});
+
+    // DOM refs
+    const packageSelect = document.getElementById("packageSelect");
+    const selectedPkgInfo = document.getElementById("selectedPkgInfo");
+    const pricingModeHint = document.getElementById("pricingModeHint");
+    const custNameInput = document.getElementById("custName");
+    const custPhoneInput = document.getElementById("custPhone");
+    const unitSelect = document.getElementById("unitSelect");
+    const hoursInput = document.getElementById("hoursInput");
+    const rateInput = document.getElementById("rateInput");
+    const lateRateInput = document.getElementById("lateRateInput");
+    const estTotal = document.getElementById("estTotal");
+    const createRentalBtn = document.getElementById("createRentalBtn");
+    const activeRentals = document.getElementById("activeRentals");
+
+    const editPkgId = document.getElementById("editPkgId");
+    const pkgName = document.getElementById("pkgName");
+    const pkgUnitSelect = document.getElementById("pkgUnitSelect");
+    const pkgHours = document.getElementById("pkgHours");
+    const pkgPrice = document.getElementById("pkgPrice");
+    const pkgLateRate = document.getElementById("pkgLateRate");
+    const pkgIncludes = document.getElementById("pkgIncludes");
+    const savePkgBtn = document.getElementById("savePkgBtn");
+    const cancelPkgEditBtn = document.getElementById("cancelPkgEditBtn");
+    const packageList = document.getElementById("packageList");
+    const pkgCountBadge = document.getElementById("pkgCountBadge");
+
+    const bizName = document.getElementById("bizName");
+    const bizPhone = document.getElementById("bizPhone");
+    const bizAddress = document.getElementById("bizAddress");
+    const bizFooter = document.getElementById("bizFooter");
+    const saveBizBtn = document.getElementById("saveBizBtn");
+
+    const invoiceModal = document.getElementById("invoiceModal");
+    const invoicePreview = document.getElementById("invoicePreview");
+    const printModeSelect = document.getElementById("printModeSelect");
+    const closeInvBtn = document.getElementById("closeInvBtn");
+    const printInvBtn = document.getElementById("printInvBtn");
+    const copyInvBtn = document.getElementById("copyInvBtn");
+    const waInvLink = document.getElementById("waInvLink");
+
+    const stockList = document.getElementById("stockList");
+    const revTotal = document.getElementById("revTotal");
+    const voidCount = document.getElementById("voidCount");
+    const historyList = document.getElementById("historyList");
+    const auditList = document.getElementById("auditList");
+    const roleBadge = document.getElementById("roleBadge");
+
+    let currentInvoicePlainText = "";
+
+    function logAudit(action, detail) {
+      state.audit.unshift({ at: new Date().toISOString(), role: state.role, action, detail: esc(detail) });
+      state.audit = state.audit.slice(0, 20);
+    }
+
+    function saveLocal() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    async function loadLocal() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        state = { ...state, ...parsed };
+        if (!Array.isArray(state.packages)) state.packages = [];
+        if (!state.business) {
+          state.business = { name: "GrillPOS Rental", phone: "", address: "", footer: "Terima kasih telah menyewa!" };
+        }
+      }
+      if (!state.pinHash) state.pinHash = await sha256("1234
