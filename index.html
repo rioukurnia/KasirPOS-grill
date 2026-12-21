@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#14110f" />
   <title>GrillPOS Cloud — Kasir Persewaan Grill</title>
   <style>
+    /* Dark warm charcoal-and-orange theme tokens */
     :root {
       --bg: #14110f;
       --card: #1f1a17;
@@ -94,6 +95,14 @@
     }
     .pkg-note { font-size: 12px; color: #f5d0a9; }
 
+    /* Custom Toast Notification (replaces alert/confirm) */
+    .toast {
+      position: fixed; top: 68px; left: 50%; transform: translateX(-50%);
+      background: var(--card-2); color: var(--text); border: 1px solid rgba(249,115,22,.45);
+      padding: 8px 14px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      z-index: 150; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    }
+
     /* Invoice Preview Sheet */
     .invoice-sheet {
       background: #fff; color: #111; border-radius: 10px; padding: 18px;
@@ -116,7 +125,7 @@
 
     @media print {
       body { background: #fff !important; padding: 0 !important; }
-      header, main, nav, #lockScreen, .no-print { display: none !important; }
+      header, main, nav, #lockScreen, #toast, .no-print { display: none !important; }
       #invoiceModal {
         position: static !important; background: transparent !important;
         padding: 0 !important; display: block !important;
@@ -132,7 +141,10 @@
   </style>
 </head>
 <body>
-  <!-- LOCK SCREEN -->
+  <!-- Custom Toast Message Box -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- SECURITY LOCK SCREEN -->
   <div id="lockScreen" class="lock-screen">
     <div class="card" style="width:100%;max-width:380px;">
       <div class="brand">GrillPOS Security Lock</div>
@@ -168,10 +180,11 @@
     </div>
   </div>
 
+  <!-- STICKY HEADER -->
   <header>
     <div class="brand">GrillPOS <span id="roleBadge" class="badge">KASIR</span></div>
     <div class="row">
-      <span id="syncBadge" class="badge warn">OFFLINE QUEUE</span>
+      <span id="syncBadge" class="badge warn">LOCAL READY</span>
       <button id="lockBtn" class="secondary sm">Kunci</button>
     </div>
   </header>
@@ -315,6 +328,7 @@ service cloud.firestore {
     </section>
   </main>
 
+  <!-- BOTTOM NAVIGATION (5 TABS) -->
   <nav class="nav">
     <button data-tab="rental" class="active">Sewa</button>
     <button data-tab="packages">Paket</button>
@@ -328,6 +342,7 @@ service cloud.firestore {
     import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
     import { getFirestore, doc, setDoc, deleteDoc, collection, onSnapshot, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+    // Firebase configuration for aplikasi-kasir-grill
     const FIREBASE_CONFIG = {
       apiKey: "AIzaSyB5agCmOhFN8MtKVACuFbuZFGiFEv8Mos0",
       authDomain: "aplikasi-kasir-grill.firebaseapp.com",
@@ -343,15 +358,28 @@ service cloud.firestore {
     const MAX_PIN_ATTEMPTS = 5;
     const LOCKOUT_MS = 60 * 1000;
 
+    // XSS Escaping & Formatting Helpers
     const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
     const fmtIDR = (n) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(Number(n || 0));
     const fmtDateTime = (ts) => new Date(ts).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
 
+    // Custom Toast Notification Helper
+    const toastEl = document.getElementById("toast");
+    let toastTimer = null;
+    function notify(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.remove("hidden");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2600);
+    }
+
+    // SHA-256 Hashing for PIN Lock
     async function sha256(text) {
       const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
       return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
     }
 
+    // Initial Pre-seeded State
     let state = {
       business: {
         name: "GrillPOS Rental",
@@ -382,7 +410,13 @@ service cloud.firestore {
     const db = getFirestore(app);
     enableIndexedDbPersistence(db).catch(() => {});
 
-    // DOM refs
+    // DOM References
+    const lockScreen = document.getElementById("lockScreen");
+    const pinInput = document.getElementById("pinInput");
+    const unlockBtn = document.getElementById("unlockBtn");
+    const lockMsg = document.getElementById("lockMsg");
+    const lockBtn = document.getElementById("lockBtn");
+
     const packageSelect = document.getElementById("packageSelect");
     const selectedPkgInfo = document.getElementById("selectedPkgInfo");
     const pricingModeHint = document.getElementById("pricingModeHint");
@@ -408,6 +442,11 @@ service cloud.firestore {
     const packageList = document.getElementById("packageList");
     const pkgCountBadge = document.getElementById("pkgCountBadge");
 
+    const newUnitName = document.getElementById("newUnitName");
+    const newUnitQty = document.getElementById("newUnitQty");
+    const newUnitRate = document.getElementById("newUnitRate");
+    const addUnitBtn = document.getElementById("addUnitBtn");
+
     const bizName = document.getElementById("bizName");
     const bizPhone = document.getElementById("bizPhone");
     const bizAddress = document.getElementById("bizAddress");
@@ -421,6 +460,17 @@ service cloud.firestore {
     const printInvBtn = document.getElementById("printInvBtn");
     const copyInvBtn = document.getElementById("copyInvBtn");
     const waInvLink = document.getElementById("waInvLink");
+
+    const authEmail = document.getElementById("authEmail");
+    const authPass = document.getElementById("authPass");
+    const loginBtn = document.getElementById("loginBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
+    const newPinInput = document.getElementById("newPinInput");
+    const roleSelect = document.getElementById("roleSelect");
+    const savePinBtn = document.getElementById("savePinBtn");
+
+    const exportJsonBtn = document.getElementById("exportJsonBtn");
+    const syncNowBtn = document.getElementById("syncNowBtn");
 
     const stockList = document.getElementById("stockList");
     const revTotal = document.getElementById("revTotal");
@@ -443,11 +493,604 @@ service cloud.firestore {
     async function loadLocal() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        state = { ...state, ...parsed };
-        if (!Array.isArray(state.packages)) state.packages = [];
-        if (!state.business) {
-          state.business = { name: "GrillPOS Rental", phone: "", address: "", footer: "Terima kasih telah menyewa!" };
+        try {
+          const parsed = JSON.parse(raw);
+          state = { ...state, ...parsed };
+          if (!Array.isArray(state.packages)) state.packages = [];
+          if (!state.business) {
+            state.business = { name: "GrillPOS Rental", phone: "", address: "", footer: "Terima kasih telah menyewa!" };
+          }
+        } catch (err) {
+          console.warn("Local storage parse error:", err.message);
         }
       }
-      if (!state.pinHash) state.pinHash = await sha256("1234
+      if (!state.pinHash) state.pinHash = await sha256("123456");
+      bizName.value = state.business.name || "";
+      bizPhone.value = state.business.phone || "";
+      bizAddress.value = state.business.address || "";
+      bizFooter.value = state.business.footer || "";
+      roleSelect.value = state.role || "kasir";
+      saveLocal();
+    }
+
+    async function enqueueCloud(colName, id, payload, op = "set") {
+      state.queue.push({ colName, id, payload, op, ts: Date.now() });
+      saveLocal();
+      await flushQueue();
+    }
+
+    async function flushQueue() {
+      const badge = document.getElementById("syncBadge");
+      document.getElementById("queueCount").textContent = `Antrean: ${state.queue.length}`;
+      if (!auth?.currentUser || !navigator.onLine) {
+        badge.textContent = state.queue.length ? "OFFLINE QUEUE" : "LOCAL READY";
+        badge.className = "badge warn";
+        return;
+      }
+      const remaining = [];
+      for (const item of state.queue) {
+        try {
+          const ref = doc(db, "grillpos", TENANT_ID, item.colName, item.id);
+          if (item.op === "delete") {
+            await deleteDoc(ref);
+          } else {
+            await setDoc(ref, item.payload, { merge: true });
+          }
+        } catch (err) {
+          console.warn("Queue item sync failed:", err.message);
+          remaining.push(item);
+        }
+      }
+      state.queue = remaining;
+      saveLocal();
+      document.getElementById("queueCount").textContent = `Antrean: ${state.queue.length}`;
+      badge.textContent = remaining.length ? "OFFLINE QUEUE" : "CLOUD SYNCED";
+      badge.className = remaining.length ? "badge warn" : "badge ok";
+    }
+
+    function calcLateFee(r) {
+      const endRef = r.endAt || Date.now();
+      const elapsedHours = Math.max(0, (endRef - r.startAt) / 3600000);
+      const lateHours = r.status === "void" ? 0 : Math.max(0, Math.ceil(elapsedHours - r.hours));
+      const lateFee = lateHours * (r.lateRate || 0);
+      return { lateHours, lateFee, total: r.subtotal + lateFee };
+    }
+
+    window.__openInvoice = (id) => {
+      const r = state.rentals.find(x => x.id === id);
+      if (!r) return notify("Data transaksi tidak ditemukan.");
+      const { lateHours, lateFee, total } = calcLateFee(r);
+      const finalAmt = r.status === "done" && r.finalTotal != null ? r.finalTotal : total;
+      const invNo = "INV-" + r.id.replace(/\D/g, "").slice(-8);
+      const statusText = r.status === "done" ? "LUNAS" : (r.status === "void" ? "VOID" : "AKTIF");
+      const b = state.business || {};
+      const dueTs = r.startAt + r.hours * 3600000;
+      const pkgLine = r.packageName ? `<div>Paket: ${esc(r.packageName)}</div>` : "";
+      const incLine = r.packageIncludes ? `<div style="font-size:11px;color:#444;">Isi/Bonus: ${esc(r.packageIncludes)}</div>` : "";
+
+      invoicePreview.innerHTML = `
+        <div class="inv-head">
+          <div class="inv-title">${esc(b.name || "GrillPOS Rental")}</div>
+          ${b.address ? `<div>${esc(b.address)}</div>` : ""}
+          ${b.phone ? `<div>WA/Telp: ${esc(b.phone)}</div>` : ""}
+          <div class="inv-status">${statusText}</div>
+        </div>
+        <div class="inv-row"><span>No. Invoice</span><strong>${esc(invNo)}</strong></div>
+        <div class="inv-row"><span>Penyewa</span><span>${esc(r.custName)}</span></div>
+        <div class="inv-row"><span>Mulai</span><span>${esc(fmtDateTime(r.startAt))}</span></div>
+        <div class="inv-row"><span>Batas Kembali</span><span>${esc(fmtDateTime(dueTs))}</span></div>
+        ${r.endAt ? `<div class="inv-row"><span>Selesai</span><span>${esc(fmtDateTime(r.endAt))}</span></div>` : ""}
+        <div class="inv-sep"></div>
+        <div><strong>${esc(r.unitName)}</strong> (${r.hours} jam)</div>
+        ${pkgLine}
+        ${incLine}
+        <div class="inv-row" style="margin-top:6px;">
+          <span>Biaya Sewa</span><span>${fmtIDR(r.subtotal)}</span>
+        </div>
+        <div class="inv-row">
+          <span>Denda Terlambat (${lateHours} jam)</span><span>${fmtIDR(lateFee)}</span>
+        </div>
+        <div class="inv-sep"></div>
+        <div class="inv-row inv-total">
+          <span>TOTAL</span><span>${fmtIDR(finalAmt)}</span>
+        </div>
+        <div class="inv-foot">${esc(b.footer || "Terima kasih telah menyewa!")}</div>
+      `;
+
+      currentInvoicePlainText = [
+        `*${b.name || "GrillPOS Rental"}*`,
+        b.address ? b.address : "",
+        b.phone ? `Telp/WA: ${b.phone}` : "",
+        `------------------------`,
+        `No. Invoice: ${invNo}`,
+        `Status: ${statusText}`,
+        `Penyewa: ${r.custName}`,
+        `Unit: ${r.unitName} (${r.hours} jam)`,
+        r.packageName ? `Paket: ${r.packageName}` : "",
+        r.packageIncludes ? `Bonus: ${r.packageIncludes}` : "",
+        `Mulai: ${fmtDateTime(r.startAt)}`,
+        `Batas: ${fmtDateTime(dueTs)}`,
+        `Biaya Sewa: ${fmtIDR(r.subtotal)}`,
+        `Denda Telat (${lateHours}j): ${fmtIDR(lateFee)}`,
+        `*TOTAL: ${fmtIDR(finalAmt)}*`,
+        `------------------------`,
+        b.footer || "Terima kasih!"
+      ].filter(Boolean).join("\n");
+
+      const cleanPhone = (r.custPhone || "").replace(/\D/g, "");
+      waInvLink.href = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(currentInvoicePlainText)}`;
+      invoiceModal.classList.remove("hidden");
+    };
+
+    printModeSelect.onchange = () => {
+      invoicePreview.className = `invoice-sheet ${printModeSelect.value}`;
+    };
+    closeInvBtn.onclick = () => invoiceModal.classList.add("hidden");
+    invoiceModal.onclick = (e) => { if (e.target === invoiceModal) invoiceModal.classList.add("hidden"); };
+    printInvBtn.onclick = () => window.print();
+    copyInvBtn.onclick = () => {
+      const ta = document.createElement("textarea");
+      ta.value = currentInvoicePlainText;
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      notify(ok ? "Teks invoice disalin." : "Gagal menyalin teks invoice.");
+    };
+
+    saveBizBtn.onclick = async () => {
+      state.business = {
+        name: bizName.value.trim() || "GrillPOS Rental",
+        phone: bizPhone.value.trim(),
+        address: bizAddress.value.trim(),
+        footer: bizFooter.value.trim() || "Terima kasih telah menyewa!"
+      };
+      logAudit("UPDATE_BUSINESS", state.business.name);
+      saveLocal();
+      await enqueueCloud("settings", "business", state.business);
+      notify("Profil invoice disimpan.");
+    };
+
+    function calcEstimate() {
+      const pkg = state.packages.find(p => p.id === packageSelect.value && p.active);
+      const unit = state.units.find(u => u.id === unitSelect.value);
+      const hours = Math.max(1, Number(hoursInput.value || 1));
+      const inputVal = Number(rateInput.value || unit?.rate || 0);
+      if (pkg) {
+        estTotal.textContent = fmtIDR(inputVal);
+        pricingModeHint.textContent = `Mode harga: Paket (${pkg.name})`;
+      } else {
+        estTotal.textContent = fmtIDR(hours * inputVal);
+        pricingModeHint.textContent = "Mode harga: Per jam (tarif × durasi)";
+      }
+    }
+
+    function resetPkgForm() {
+      editPkgId.value = "";
+      pkgName.value = "";
+      pkgHours.value = "6";
+      pkgPrice.value = "100000";
+      pkgLateRate.value = "15000";
+      pkgIncludes.value = "";
+      savePkgBtn.textContent = "Simpan Paket";
+      cancelPkgEditBtn.classList.add("hidden");
+    }
+
+    function render() {
+      roleBadge.textContent = state.role.toUpperCase();
+
+      const unitOptions = state.units.map(u => `<option value="${esc(u.id)}">${esc(u.name)} (Sisa: ${u.qty})</option>`).join("");
+      const prevUnit = unitSelect.value;
+      unitSelect.innerHTML = unitOptions;
+      if (state.units.some(u => u.id === prevUnit)) unitSelect.value = prevUnit;
+
+      const prevPkgUnit = pkgUnitSelect.value;
+      pkgUnitSelect.innerHTML = state.units.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join("");
+      if (state.units.some(u => u.id === prevPkgUnit)) pkgUnitSelect.value = prevPkgUnit;
+
+      const activePackages = state.packages.filter(p => p.active);
+      const prevPkg = packageSelect.value;
+      packageSelect.innerHTML = `<option value="">-- Sewa Reguler (Per Jam) --</option>` +
+        activePackages.map(p => `<option value="${esc(p.id)}">${esc(p.name)} — ${fmtIDR(p.price)} (${p.hours}j)</option>`).join("");
+      if (activePackages.some(p => p.id === prevPkg)) packageSelect.value = prevPkg;
+
+      const selectedPkg = activePackages.find(p => p.id === packageSelect.value);
+      if (selectedPkg) {
+        selectedPkgInfo.classList.remove("hidden");
+        selectedPkgInfo.textContent = `Isi paket: ${selectedPkg.includes || "Tanpa tambahan"}`;
+      } else {
+        selectedPkgInfo.classList.add("hidden");
+        const selUnit = state.units.find(u => u.id === unitSelect.value) || state.units[0];
+        if (selUnit && !rateInput.dataset.touched) rateInput.value = selUnit.rate;
+      }
+      calcEstimate();
+
+      // Active Rentals List
+      const active = state.rentals.filter(r => r.status === "active");
+      activeRentals.innerHTML = active.map(r => {
+        const { lateHours, total } = calcLateFee(r);
+        return `
+          <div class="item">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${esc(r.custName)}</strong>
+              <span class="badge ${lateHours ? "warn" : "ok"}">${lateHours ? `Telat ${lateHours}j` : "Aktif"}</span>
+            </div>
+            <div class="muted">${esc(r.unitName)}${r.packageName ? ` • Paket: ${esc(r.packageName)}` : ""} • ${r.hours}j • Total ${fmtIDR(total)}</div>
+            <div class="row">
+              <button class="sm" onclick="window.__finishRental('${r.id}')">Selesai</button>
+              <button class="secondary sm" onclick="window.__openInvoice('${r.id}')">Cetak Invoice</button>
+              ${state.role === "admin" ? `<button class="danger sm" onclick="window.__voidRental('${r.id}')">Void</button>` : ""}
+            </div>
+          </div>`;
+      }).join("") || `<div class="muted">Belum ada sewa aktif.</div>`;
+
+      // Packages List
+      pkgCountBadge.textContent = `${state.packages.length} Paket`;
+      packageList.innerHTML = state.packages.map(p => {
+        const u = state.units.find(x => x.id === p.unitId);
+        return `
+          <div class="item">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${esc(p.name)}</strong>
+              <span class="badge ${p.active ? "ok" : "warn"}">${p.active ? "AKTIF" : "NONAKTIF"}</span>
+            </div>
+            <div class="muted">${esc(u ? u.name : "Unit terhapus")} • ${p.hours} jam • ${fmtIDR(p.price)} • Denda ${fmtIDR(p.lateRate)}/jam</div>
+            ${p.includes ? `<div class="pkg-note">Bonus/Isi: ${esc(p.includes)}</div>` : ""}
+            <div class="row">
+              <button class="secondary sm" onclick="window.__editPkg('${p.id}')">Edit</button>
+              <button class="secondary sm" onclick="window.__togglePkg('${p.id}')">${p.active ? "Nonaktifkan" : "Aktifkan"}</button>
+              <button class="danger sm" onclick="window.__deletePkg('${p.id}')">Hapus</button>
+            </div>
+          </div>`;
+      }).join("") || `<div class="muted">Belum ada paket grill. Tambahkan di form atas.</div>`;
+
+      // Stock List
+      stockList.innerHTML = state.units.map(u => `
+        <div class="item row" style="justify-content:space-between;">
+          <div><strong>${esc(u.name)}</strong><div class="muted">Stok: ${u.qty} • ${fmtIDR(u.rate)}/jam</div></div>
+          <div class="row">
+            <button class="secondary sm" onclick="window.__adjStock('${u.id}', 1)">+1</button>
+            <button class="secondary sm" onclick="window.__adjStock('${u.id}', -1)">-1</button>
+          </div>
+        </div>`).join("");
+
+      // Reports & History
+      const valid = state.rentals.filter(r => r.status === "done");
+      const voided = state.rentals.filter(r => r.status === "void");
+      revTotal.textContent = fmtIDR(valid.reduce((s, r) => s + (r.finalTotal || r.subtotal), 0));
+      voidCount.textContent = String(voided.length);
+      historyList.innerHTML = state.rentals.slice(0, 15).map(r => `
+        <div class="item">
+          <div class="row" style="justify-content:space-between;">
+            <span>${esc(r.custName)} — ${esc(r.unitName)}${r.packageName ? ` (${esc(r.packageName)})` : ""}</span>
+            <span class="badge">${esc(r.status)}</span>
+          </div>
+          <div class="row" style="justify-content:space-between;">
+            <span class="muted">${fmtIDR(r.finalTotal || r.subtotal)}</span>
+            <button class="secondary sm" onclick="window.__openInvoice('${r.id}')">Cetak Invoice</button>
+          </div>
+        </div>`).join("") || `<div class="muted">Belum ada riwayat transaksi.</div>`;
+
+      auditList.innerHTML = state.audit.map(a => `<div>• [${esc(a.role)}] ${esc(a.action)}: ${a.detail}</div>`).join("") || "Kosong";
+    }
+
+    // Package Handlers
+    savePkgBtn.onclick = async () => {
+      const name = pkgName.value.trim();
+      const unitId = pkgUnitSelect.value;
+      const hours = Math.max(1, Number(pkgHours.value || 6));
+      const price = Math.max(1000, Number(pkgPrice.value || 0));
+      const lateRate = Math.max(0, Number(pkgLateRate.value || 0));
+      const includes = pkgIncludes.value.trim();
+      if (!name || !unitId) return notify("Isi nama paket dan pilih unit grill utama.");
+
+      const existingId = editPkgId.value;
+      if (existingId) {
+        const idx = state.packages.findIndex(p => p.id === existingId);
+        if (idx >= 0) {
+          state.packages[idx] = { ...state.packages[idx], name, unitId, hours, price, lateRate, includes };
+          logAudit("EDIT_PACKAGE", `${name} (${fmtIDR(price)})`);
+          await enqueueCloud("packages", existingId, state.packages[idx]);
+          notify("Paket diperbarui.");
+        }
+      } else {
+        const pkg = { id: "p_" + Date.now(), name, unitId, hours, price, lateRate, includes, active: true };
+        state.packages.unshift(pkg);
+        logAudit("ADD_PACKAGE", `${name} (${fmtIDR(price)})`);
+        await enqueueCloud("packages", pkg.id, pkg);
+        notify("Paket baru ditambahkan.");
+      }
+      resetPkgForm();
+      saveLocal();
+      render();
+    };
+
+    cancelPkgEditBtn.onclick = resetPkgForm;
+
+    window.__editPkg = (id) => {
+      const p = state.packages.find(x => x.id === id);
+      if (!p) return;
+      editPkgId.value = p.id;
+      pkgName.value = p.name;
+      pkgUnitSelect.value = p.unitId;
+      pkgHours.value = p.hours;
+      pkgPrice.value = p.price;
+      pkgLateRate.value = p.lateRate;
+      pkgIncludes.value = p.includes || "";
+      savePkgBtn.textContent = "Update Paket";
+      cancelPkgEditBtn.classList.remove("hidden");
+    };
+
+    window.__togglePkg = async (id) => {
+      const p = state.packages.find(x => x.id === id);
+      if (!p) return;
+      p.active = !p.active;
+      logAudit("TOGGLE_PACKAGE", `${p.name} -> ${p.active ? "aktif" : "nonaktif"}`);
+      saveLocal();
+      await enqueueCloud("packages", p.id, p);
+      render();
+    };
+
+    window.__deletePkg = async (id) => {
+      const p = state.packages.find(x => x.id === id);
+      if (!p) return;
+      state.packages = state.packages.filter(x => x.id !== id);
+      logAudit("DELETE_PACKAGE", p.name);
+      saveLocal();
+      await enqueueCloud("packages", id, null, "delete");
+      notify(`Paket "${p.name}" dihapus.`);
+      render();
+    };
+
+    packageSelect.onchange = () => {
+      const pkg = state.packages.find(p => p.id === packageSelect.value && p.active);
+      if (pkg) {
+        if (state.units.some(u => u.id === pkg.unitId)) unitSelect.value = pkg.unitId;
+        hoursInput.value = pkg.hours;
+        rateInput.value = pkg.price;
+        lateRateInput.value = pkg.lateRate;
+        rateInput.dataset.touched = "1";
+      } else {
+        const u = state.units.find(x => x.id === unitSelect.value);
+        if (u) rateInput.value = u.rate;
+        rateInput.dataset.touched = "";
+      }
+      render();
+    };
+
+    // Rental & Stock Handlers
+    window.__finishRental = async (id) => {
+      const r = state.rentals.find(x => x.id === id);
+      if (!r || r.status !== "active") return;
+      r.endAt = Date.now();
+      const { total } = calcLateFee(r);
+      r.finalTotal = total;
+      r.status = "done";
+      const u = state.units.find(x => x.id === r.unitId);
+      if (u) u.qty += 1;
+      logAudit("FINISH_RENTAL", `${r.id} (${fmtIDR(r.finalTotal)})`);
+      saveLocal();
+      await enqueueCloud("rentals", r.id, r);
+      notify("Sewa selesai & stok dikembalikan.");
+      render();
+    };
+
+    window.__voidRental = async (id) => {
+      if (state.role !== "admin") return notify("Hanya admin yang bisa Void/Refund.");
+      const r = state.rentals.find(x => x.id === id);
+      if (!r) return;
+      r.status = "void";
+      r.endAt = Date.now();
+      const u = state.units.find(x => x.id === r.unitId);
+      if (u) u.qty += 1;
+      logAudit("VOID_RENTAL", r.id);
+      saveLocal();
+      await enqueueCloud("rentals", r.id, r);
+      notify("Transaksi di-void.");
+      render();
+    };
+
+    window.__adjStock = async (id, delta) => {
+      const u = state.units.find(x => x.id === id);
+      if (!u) return;
+      u.qty = Math.max(0, u.qty + delta);
+      logAudit("STOCK_ADJ", `${u.name} ${delta > 0 ? "+1" : "-1"}`);
+      saveLocal();
+      await enqueueCloud("units", u.id, u);
+      render();
+    };
+
+    createRentalBtn.onclick = async () => {
+      const custName = custNameInput.value.trim();
+      const custPhone = custPhoneInput.value.trim();
+      const unit = state.units.find(u => u.id === unitSelect.value);
+      const pkg = state.packages.find(p => p.id === packageSelect.value && p.active);
+      if (!custName || !unit || unit.qty < 1) return notify("Lengkapi nama penyewa & pastikan stok tersedia.");
+
+      const hours = Math.max(1, Number(hoursInput.value || 1));
+      const rate = Number(rateInput.value || (pkg ? pkg.price : unit.rate));
+      const baseExpected = pkg ? pkg.price : unit.rate;
+      if (rate !== baseExpected && state.role !== "admin") {
+        return notify("Override harga/tarif hanya diizinkan untuk role Admin.");
+      }
+
+      const subtotal = pkg ? rate : hours * rate;
+      const rental = {
+        id: "r_" + Date.now(),
+        custName, custPhone,
+        unitId: unit.id, unitName: unit.name,
+        packageId: pkg ? pkg.id : null,
+        packageName: pkg ? pkg.name : null,
+        packageIncludes: pkg ? (pkg.includes || "") : "",
+        hours, rate, lateRate: Number(lateRateInput.value || 0),
+        subtotal,
+        startAt: Date.now(),
+        status: "active"
+      };
+      unit.qty -= 1;
+      state.rentals.unshift(rental);
+      logAudit("CREATE_RENTAL", `${custName} - ${unit.name}${pkg ? ` [${pkg.name}]` : ""}`);
+      custNameInput.value = "";
+      custPhoneInput.value = "";
+      packageSelect.value = "";
+      rateInput.dataset.touched = "";
+      saveLocal();
+      await enqueueCloud("rentals", rental.id, rental);
+      await enqueueCloud("units", unit.id, unit);
+      notify("Transaksi sewa disimpan.");
+      render();
+    };
+
+    addUnitBtn.onclick = async () => {
+      const name = newUnitName.value.trim();
+      const qty = Math.max(1, Number(newUnitQty.value || 1));
+      const rate = Math.max(1000, Number(newUnitRate.value || 15000));
+      if (!name) return notify("Masukkan nama unit grill.");
+      const u = { id: "u_" + Date.now(), name, qty, rate };
+      state.units.push(u);
+      newUnitName.value = "";
+      logAudit("ADD_UNIT", `${name} (${qty})`);
+      saveLocal();
+      await enqueueCloud("units", u.id, u);
+      notify("Unit grill ditambahkan.");
+      render();
+    };
+
+    exportJsonBtn.onclick = () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `grillpos-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+      notify("Backup JSON diunduh.");
+    };
+
+    syncNowBtn.onclick = () => {
+      flushQueue();
+      notify("Sinkronisasi cloud dijalankan.");
+    };
+
+    rateInput.oninput = () => { rateInput.dataset.touched = "1"; calcEstimate(); };
+    hoursInput.oninput = calcEstimate;
+    unitSelect.onchange = () => { if (!packageSelect.value) rateInput.dataset.touched = ""; render(); };
+
+    // Security Lock & PIN Management
+    unlockBtn.onclick = async () => {
+      const now = Date.now();
+      if (state.lockUntil > now) {
+        lockMsg.textContent = `Terkunci sementara. Coba lagi ${Math.ceil((state.lockUntil - now)/1000)} detik.`;
+        return;
+      }
+      const h = await sha256(pinInput.value.trim());
+      if (h === state.pinHash) {
+        state.failedAttempts = 0;
+        state.lastActivity = now;
+        saveLocal();
+        lockScreen.classList.add("hidden");
+        pinInput.value = "";
+        lockMsg.textContent = "";
+      } else {
+        state.failedAttempts += 1;
+        if (state.failedAttempts >= MAX_PIN_ATTEMPTS) {
+          state.lockUntil = now + LOCKOUT_MS;
+          state.failedAttempts = 0;
+          lockMsg.textContent = "Terlalu banyak percobaan. Terkunci 60 detik.";
+        } else {
+          lockMsg.textContent = `PIN salah (${state.failedAttempts}/${MAX_PIN_ATTEMPTS}).`;
+        }
+        saveLocal();
+      }
+    };
+
+    lockBtn.onclick = () => lockScreen.classList.remove("hidden");
+
+    savePinBtn.onclick = async () => {
+      const pin = newPinInput.value.trim();
+      if (pin) {
+        if (!/^\d{4,8}$/.test(pin)) return notify("PIN harus 4-8 digit angka.");
+        state.pinHash = await sha256(pin);
+        newPinInput.value = "";
+      }
+      state.role = roleSelect.value;
+      logAudit("SECURITY_UPDATE", `role=${state.role}`);
+      saveLocal();
+      render();
+      notify("Pengaturan PIN & Role disimpan.");
+    };
+
+    // Firebase Auth
+    loginBtn.onclick = async () => {
+      try {
+        await signInWithEmailAndPassword(auth, authEmail.value.trim(), authPass.value);
+        logAudit("AUTH_LOGIN", authEmail.value.trim());
+        await flushQueue();
+        notify("Login cloud berhasil.");
+      } catch (e) {
+        notify("Login gagal: " + e.message);
+      }
+    };
+
+    logoutBtn.onclick = async () => {
+      await signOut(auth);
+      notify("Logout cloud berhasil.");
+    };
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        onSnapshot(collection(db, "grillpos", TENANT_ID, "rentals"), snap => {
+          const cloudRentals = snap.docs.map(d => d.data());
+          if (cloudRentals.length) {
+            state.rentals = cloudRentals.sort((a,b) => b.startAt - a.startAt);
+            saveLocal(); render();
+          }
+        }, err => console.warn("Rentals sync error:", err.message));
+
+        onSnapshot(collection(db, "grillpos", TENANT_ID, "packages"), snap => {
+          const cloudPackages = snap.docs.map(d => d.data());
+          if (cloudPackages.length) {
+            state.packages = cloudPackages;
+            saveLocal(); render();
+          }
+        }, err => console.warn("Packages sync error:", err.message));
+
+        onSnapshot(doc(db, "grillpos", TENANT_ID, "settings", "business"), snap => {
+          if (snap.exists()) {
+            state.business = { ...state.business, ...snap.data() };
+            bizName.value = state.business.name || "";
+            bizPhone.value = state.business.phone || "";
+            bizAddress.value = state.business.address || "";
+            bizFooter.value = state.business.footer || "";
+            saveLocal();
+          }
+        }, err => console.warn("Settings sync error:", err.message));
+
+        flushQueue();
+      }
+    });
+
+    // Bottom Navigation Tabs
+    document.querySelectorAll(".nav button").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".nav button").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const t = btn.dataset.tab;
+        ["rental","packages","stock","report","security"].forEach(id => {
+          document.getElementById("tab-" + id).classList.toggle("hidden", id !== t);
+        });
+      };
+    });
+
+    ["pointerdown","keydown"].forEach(ev => addEventListener(ev, () => { state.lastActivity = Date.now(); }));
+    setInterval(() => {
+      if (lockScreen.classList.contains("hidden") && Date.now() - state.lastActivity > AUTO_LOCK_MS) {
+        lockScreen.classList.remove("hidden");
+      }
+    }, 10000);
+    addEventListener("online", flushQueue);
+
+    await loadLocal();
+    render();
+    flushQueue();
+  </script>
+</body>
+</html>
